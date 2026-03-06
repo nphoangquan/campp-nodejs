@@ -54,11 +54,22 @@ export default function ServerList({ onSelectServer, isHome }: Props) {
     }
   };
 
+  const extractInviteCode = (input: string): string => {
+    const trimmed = input.trim();
+    // Match patterns like: https://domain/invite/CODE or http://domain/invite/CODE
+    const urlMatch = trimmed.match(/\/invite\/([a-zA-Z0-9]+)\/?$/);
+    if (urlMatch) return urlMatch[1];
+    // Otherwise treat entire input as the code
+    return trimmed;
+  };
+
   const handleJoin = async () => {
     if (!inviteCode.trim()) return;
+    const code = extractInviteCode(inviteCode);
+    if (!code) { toast.error('Invalid invite code'); return; }
     setIsCreating(true);
     try {
-      const { server, alreadyMember } = await serverApi.joinByInvite(inviteCode.trim());
+      const { server, alreadyMember } = await serverApi.joinByInvite(code);
       if (alreadyMember) {
         onSelectServer(server._id);
         setShowModal(false);
@@ -90,9 +101,8 @@ export default function ServerList({ onSelectServer, isHome }: Props) {
           )}
           <button
             onClick={() => onSelectServer('')}
-            className={`w-12 h-12 flex items-center justify-center overflow-hidden cursor-pointer transition-all duration-200 mb-1 rounded-full ${
-              isHome ? 'bg-accent-500' : 'bg-layer-3 hover:bg-accent-500'
-            }`}
+            className={`w-12 h-12 flex items-center justify-center overflow-hidden cursor-pointer transition-all duration-200 mb-1 rounded-full ${isHome ? 'bg-accent-500' : 'bg-layer-3 hover:bg-accent-500'
+              }`}
           >
             <span className="text-white font-bold text-lg">C</span>
           </button>
@@ -108,9 +118,8 @@ export default function ServerList({ onSelectServer, isHome }: Props) {
             )}
             <button
               onClick={() => onSelectServer(server._id)}
-              className={`w-12 h-12 flex items-center justify-center overflow-hidden cursor-pointer transition-all duration-200 rounded-full ${
-                currentServer?._id === server._id ? 'bg-accent-500' : 'bg-layer-3 hover:bg-accent-500'
-              }`}
+              className={`w-12 h-12 flex items-center justify-center overflow-hidden cursor-pointer transition-all duration-200 rounded-full ${currentServer?._id === server._id ? 'bg-accent-500' : 'bg-layer-3 hover:bg-accent-500'
+                }`}
               title={server.name}
             >
               {server.icon ? (
@@ -136,14 +145,14 @@ export default function ServerList({ onSelectServer, isHome }: Props) {
       {/* Create/Join Modal */}
       {showModal && (
         <div
-              className="fixed inset-0 bg-black/60 flex items-center justify-center z-50"
-              onClick={() => {
-                setShowModal(false);
-                setCreateStep('template');
-                setSelectedTemplate(null);
-                setServerName('');
-              }}
-            >
+          className="fixed inset-0 bg-black/60 flex items-center justify-center z-50"
+          onClick={() => {
+            setShowModal(false);
+            setCreateStep('template');
+            setSelectedTemplate(null);
+            setServerName('');
+          }}
+        >
           <div className="bg-layer-1 rounded-lg p-6 w-full max-w-lg mx-4 max-h-[85vh] overflow-y-auto" onClick={(e) => e.stopPropagation()}>
             {createStep === 'template' ? (
               <>
@@ -162,22 +171,22 @@ export default function ServerList({ onSelectServer, isHome }: Props) {
                     </button>
                   ) : (
                     templates.map((t) => (
-                    <button
-                      key={t.id}
-                      onClick={() => handleSelectTemplate(t)}
-                      className="text-left p-4 rounded-lg bg-layer-2 hover:bg-layer-4 border border-layer-4 hover:border-layer-5 transition-colors"
-                    >
-                      <div className="font-medium text-white text-sm mb-1">{t.name}</div>
-                      <div className="text-[#80848E] text-xs line-clamp-2">{t.description}</div>
-                      <div className="mt-2 flex flex-wrap gap-1">
-                        {t.categories.slice(0, 2).map((c) => (
-                          <span key={c.name} className="text-[#5C5F66] text-2xs">
-                            {c.name}: {c.channels.map((ch) => `${ch.type === 'text' ? '#' : ''}${ch.name}`).join(', ')}
-                          </span>
-                        ))}
-                      </div>
-                    </button>
-                  ))
+                      <button
+                        key={t.id}
+                        onClick={() => handleSelectTemplate(t)}
+                        className="text-left p-4 rounded-lg bg-layer-2 hover:bg-layer-4 border border-layer-4 hover:border-layer-5 transition-colors"
+                      >
+                        <div className="font-medium text-white text-sm mb-1">{t.name}</div>
+                        <div className="text-[#80848E] text-xs line-clamp-2">{t.description}</div>
+                        <div className="mt-2 flex flex-wrap gap-1">
+                          {t.categories.slice(0, 2).map((c) => (
+                            <span key={c.name} className="text-[#5C5F66] text-2xs">
+                              {c.name}: {c.channels.map((ch) => `${ch.type === 'text' ? '#' : ''}${ch.name}`).join(', ')}
+                            </span>
+                          ))}
+                        </div>
+                      </button>
+                    ))
                   )}
                 </div>
               </>

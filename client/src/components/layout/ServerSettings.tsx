@@ -10,7 +10,7 @@ import { roleApi, moderationApi } from '../../services/api/moderation.api';
 import { serverApi } from '../../services/api/server.api';
 import { messageApi } from '../../services/api/message.api';
 import { toast } from 'sonner';
-import type { Role, BanEntry, AuditLogEntry } from '../../types';
+import type { Role, BanEntry, AuditLogEntry, ServerMember } from '../../types';
 import { Permissions, PERMISSION_LABELS } from '../../types';
 
 type Page = 'overview' | 'invites' | 'roles' | 'bans' | 'audit-log';
@@ -69,11 +69,20 @@ export default function ServerSettings({ onClose }: Props) {
   const colorInputRef = useRef<HTMLInputElement>(null);
 
   const isOwner = currentServer?.ownerId === user?._id;
+  // Check if user is a moderator (or admin) in the server
+  const getUserServerRole = () => {
+    if (!currentServer || !user) return 'member';
+    const sm = currentServer.members.find((m) => m.userId === user._id);
+    return sm?.role || 'member';
+  };
+  const userServerRole = getUserServerRole();
+  const isModerator = userServerRole === 'moderator' || userServerRole === 'admin';
+  const canAccessSettings = isOwner || isModerator;
 
   useEffect(() => {
     if (!currentServer) return;
     loadPageData();
-  }, [currentServer, page]);
+  }, [currentServer?._id, page]);
 
   useEffect(() => {
     if (selectedRole) {
@@ -107,26 +116,28 @@ export default function ServerSettings({ onClose }: Props) {
         const { logs: l } = await moderationApi.getAuditLog(currentServer._id);
         setLogs(l);
       }
-    } catch {
-      toast.error('Failed to load data');
+    } catch (err: unknown) {
+      const msg = (err as { response?: { data?: { error?: string } } })?.response?.data?.error || 'Failed to load data';
+      toast.error(msg);
     } finally {
       setLoading(false);
     }
   };
 
-  const handleCreateRole = async () => {
+  const handleCreateRole = async (data?: { name: string; color: string }) => {
     if (!currentServer) return;
+    const name = (data?.name?.trim() || 'new role').slice(0, 100);
+    const color = data?.color || '#99AAB5';
     try {
-      const { role } = await roleApi.createRole(currentServer._id, {
-        name: 'new role',
-        color: '#99AAB5',
-      });
+      const { role } = await roleApi.createRole(currentServer._id, { name, color });
       setRoles((prev) => [...prev, role]);
       setSelectedRole(role);
       setRoleTab('display');
       toast.success('Role created');
-    } catch {
-      toast.error('Failed to create role');
+    } catch (err: unknown) {
+      const msg = (err as { response?: { data?: { error?: string } } })?.response?.data?.error || 'Failed to create role';
+      toast.error(msg);
+      throw err;
     }
   };
 
@@ -148,7 +159,7 @@ export default function ServerSettings({ onClose }: Props) {
   };
 
   const handleDeleteRole = async () => {
-    if (!selectedRole || selectedRole.isDefault) return;
+    if (!selectedRole || selectedRole.isSystemRole) return;
     try {
       await roleApi.deleteRole(selectedRole._id);
       const updated = roles.filter((r) => r._id !== selectedRole._id);
@@ -201,7 +212,7 @@ export default function ServerSettings({ onClose }: Props) {
     ROLE_ASSIGN: '🏷️', ROLE_REMOVE: '🏷️',
   };
 
-  if (!currentServer || !isOwner) return null;
+  if (!currentServer || !canAccessSettings) return null;
 
   return (
     <div className="fixed inset-0 bg-layer-0 z-50 flex">
@@ -272,8 +283,11 @@ export default function ServerSettings({ onClose }: Props) {
             onReset={handleResetChanges}
             onDelete={handleDeleteRole}
             onCreate={handleCreateRole}
+            canCreateRole={isOwner || isModerator}
             members={members}
             currentServer={currentServer}
+            isOwner={isOwner}
+            isModerator={isModerator}
             onRefreshServer={async () => {
               if (!currentServer) return;
               const { server } = await serverApi.getServer(currentServer._id);
@@ -447,9 +461,8 @@ function OverviewPage({ currentServer }: { currentServer: { _id: string; name: s
                 <button
                   key={c}
                   onClick={() => setBanner(c)}
-                  className={`w-8 h-8 rounded border-2 transition-all ${
-                    banner === c ? 'border-white scale-110' : 'border-layer-5 hover:border-layer-6'
-                  }`}
+                  className={`w-8 h-8 rounded border-2 transition-all ${banner === c ? 'border-white scale-110' : 'border-layer-5 hover:border-layer-6'
+                    }`}
                   style={{ backgroundColor: c }}
                   title={c}
                 />
@@ -607,9 +620,8 @@ function NavItem({ icon, label, active, onClick }: { icon: React.ReactNode; labe
   return (
     <button
       onClick={onClick}
-      className={`w-full flex items-center gap-2.5 px-3 py-1.5 rounded text-sm cursor-pointer transition-colors ${
-        active ? 'bg-layer-4 text-white' : 'text-[#80848E] hover:text-[#B5BAC1] hover:bg-layer-3'
-      }`}
+      className={`w-full flex items-center gap-2.5 px-3 py-1.5 rounded text-sm cursor-pointer transition-colors ${active ? 'bg-layer-4 text-white' : 'text-[#80848E] hover:text-[#B5BAC1] hover:bg-layer-3'
+        }`}
     >
       {icon}
       {label}
@@ -623,7 +635,8 @@ function RolesPage({
   editName, setEditName, editColor, setEditColor, editPerms, setEditPerms,
   showCustomColor, setShowCustomColor, colorInputRef,
   hasChanges, onSave, onReset, onDelete, onCreate,
-  members, currentServer, onRefreshServer,
+  canCreateRole,
+  members, currentServer, isOwner, isModerator, onRefreshServer,
 }: {
   roles: Role[];
   selectedRole: Role | null;
@@ -643,35 +656,108 @@ function RolesPage({
   onSave: () => void;
   onReset: () => void;
   onDelete: () => void;
-  onCreate: () => void;
+  onCreate: (data?: { name: string; color: string }) => void;
+  canCreateRole: boolean;
   members: { _id: string; displayName: string; avatar: string; status: string }[];
-  currentServer: { _id: string; members: { userId: string; roles: string[] }[] };
+  currentServer: { _id: string; members: ServerMember[] };
+  isOwner: boolean;
+  isModerator: boolean;
   onRefreshServer?: () => Promise<void>;
 }) {
+  const [showCreateRoleModal, setShowCreateRoleModal] = useState(false);
+  const [newRoleName, setNewRoleName] = useState('');
+  const [newRoleColor, setNewRoleColor] = useState('#99AAB5');
+  const [creating, setCreating] = useState(false);
+
+  const openCreateModal = () => {
+    setNewRoleName('');
+    setNewRoleColor('#99AAB5');
+    setShowCreateRoleModal(true);
+  };
+
+  const submitCreateRole = async () => {
+    setCreating(true);
+    try {
+      await Promise.resolve(onCreate({ name: newRoleName.trim() || 'new role', color: newRoleColor }));
+      setShowCreateRoleModal(false);
+    } catch {
+      // Parent already shows toast; keep modal open
+    } finally {
+      setCreating(false);
+    }
+  };
+
   return (
     <div className="flex-1 flex overflow-hidden">
+      {/* Create Role modal */}
+      {showCreateRoleModal && (
+        <div className="fixed inset-0 z-60 flex items-center justify-center bg-black/60" onClick={() => !creating && setShowCreateRoleModal(false)}>
+          <div className="bg-layer-2 rounded-lg shadow-xl border border-layer-4 w-full max-w-md mx-4 p-6" onClick={(e) => e.stopPropagation()}>
+            <h3 className="text-white font-bold text-lg mb-4">Create Role</h3>
+            <div className="space-y-4">
+              <div>
+                <label className="block text-xs font-semibold text-[#B5BAC1] uppercase tracking-wider mb-2">Role name</label>
+                <input
+                  type="text"
+                  value={newRoleName}
+                  onChange={(e) => setNewRoleName(e.target.value.slice(0, 100))}
+                  placeholder="new role"
+                  className="input w-full"
+                  autoFocus
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-semibold text-[#B5BAC1] uppercase tracking-wider mb-2">Color</label>
+                <div className="flex flex-wrap gap-1.5">
+                  {PRESET_COLORS.map((c) => (
+                    <button
+                      key={c}
+                      type="button"
+                      onClick={() => setNewRoleColor(c)}
+                      className={`w-8 h-8 rounded-md transition-all ${newRoleColor === c ? 'ring-2 ring-white scale-110' : 'hover:scale-105'}`}
+                      style={{ backgroundColor: c }}
+                      title={c}
+                    />
+                  ))}
+                </div>
+              </div>
+            </div>
+            <div className="flex justify-end gap-2 mt-6">
+              <button type="button" onClick={() => !creating && setShowCreateRoleModal(false)} className="btn-secondary py-2 px-4" disabled={creating}>Cancel</button>
+              <button type="button" onClick={submitCreateRole} className="btn-primary py-2 px-4" disabled={creating}>
+                {creating ? 'Creating...' : 'Create Role'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* Role list panel */}
       <div className="w-52 border-r border-layer-4 flex flex-col shrink-0">
         <div className="p-3 flex items-center justify-between border-b border-layer-4">
           <span className="text-[#80848E] text-xs font-bold uppercase tracking-wider">Roles — {roles.length}</span>
-          <button onClick={onCreate} className="w-6 h-6 rounded bg-accent-500 hover:bg-accent-400 flex items-center justify-center cursor-pointer transition-colors" title="Create Role">
-            <Plus className="w-3.5 h-3.5 text-white" />
-          </button>
+          {canCreateRole && (
+            <button onClick={openCreateModal} className="w-6 h-6 rounded bg-accent-500 hover:bg-accent-400 flex items-center justify-center cursor-pointer transition-colors" title="Create Role">
+              <Plus className="w-3.5 h-3.5 text-white" />
+            </button>
+          )}
         </div>
         <div className="flex-1 overflow-y-auto py-1">
           {roles.map((role) => {
-            const memberCount = role.isDefault
-              ? currentServer.members.length
-              : currentServer.members.filter((m) => m.roles.includes(role._id)).length;
+            // System roles: Admin/Moderator count by server role; Member = everyone. Custom roles: count by customRoleIds.
+            const memberCount = role.isSystemRole
+              ? (role.type === 'member'
+                ? currentServer.members.length
+                : currentServer.members.filter((m) => m.role === role.type).length)
+              : currentServer.members.filter((m) => (m.customRoleIds ?? []).includes(role._id)).length;
             return (
               <button
                 key={role._id}
                 onClick={() => { setSelectedRole(role); setRoleTab('display' as RoleTab); }}
-                className={`w-full flex items-center gap-2.5 px-3 py-2 text-left cursor-pointer transition-colors ${
-                  selectedRole?._id === role._id
-                    ? 'bg-layer-4'
-                    : 'hover:bg-layer-3'
-                }`}
+                className={`w-full flex items-center gap-2.5 px-3 py-2 text-left cursor-pointer transition-colors ${selectedRole?._id === role._id
+                  ? 'bg-layer-4'
+                  : 'hover:bg-layer-3'
+                  }`}
               >
                 <div className="w-3 h-3 rounded-full shrink-0 ring-2 ring-transparent" style={{ backgroundColor: role.color }} />
                 <span className={`text-sm truncate flex-1 min-w-0 ${selectedRole?._id === role._id ? 'text-white font-medium' : 'text-[#B5BAC1]'}`}>
@@ -703,17 +789,16 @@ function RolesPage({
                 {
                   key: 'members',
                   icon: <Users className="w-3.5 h-3.5" />,
-                  label: `Manage Members (${selectedRole.isDefault ? currentServer.members.length : currentServer.members.filter((m) => m.roles.includes(selectedRole._id)).length})`,
+                  label: `Manage Members (${selectedRole.isSystemRole ? (selectedRole.type === 'member' ? currentServer.members.length : currentServer.members.filter((m) => m.role === selectedRole.type).length) : currentServer.members.filter((m) => (m.customRoleIds ?? []).includes(selectedRole._id)).length})`,
                 },
               ] as { key: RoleTab; icon: React.ReactNode; label: string }[]).map((t) => (
                 <button
                   key={t.key}
                   onClick={() => setRoleTab(t.key)}
-                  className={`flex items-center gap-1.5 px-4 py-2.5 text-sm font-medium cursor-pointer transition-colors relative ${
-                    roleTab === t.key
-                      ? 'text-white'
-                      : 'text-[#80848E] hover:text-[#B5BAC1]'
-                  }`}
+                  className={`flex items-center gap-1.5 px-4 py-2.5 text-sm font-medium cursor-pointer transition-colors relative ${roleTab === t.key
+                    ? 'text-white'
+                    : 'text-[#80848E] hover:text-[#B5BAC1]'
+                    }`}
                 >
                   {t.icon}
                   {t.label}
@@ -736,13 +821,15 @@ function RolesPage({
                 showCustomColor={showCustomColor}
                 setShowCustomColor={setShowCustomColor}
                 colorInputRef={colorInputRef}
-                isDefault={selectedRole.isDefault}
+                isDefault={selectedRole.isSystemRole}
               />
             )}
             {roleTab === 'permissions' && (
               <PermissionsTab
                 editPerms={editPerms}
                 togglePerm={(p) => setEditPerms(editPerms ^ p)}
+                isOwner={isOwner}
+                isModerator={isModerator}
               />
             )}
             {roleTab === 'members' && (
@@ -768,7 +855,7 @@ function RolesPage({
           )}
 
           {/* Delete zone */}
-          {!selectedRole.isDefault && roleTab === 'display' && (
+          {!selectedRole.isSystemRole && roleTab === 'display' && (
             <div className="px-8 pb-6">
               <div className="border-t border-layer-4 pt-4">
                 <button onClick={onDelete} className="flex items-center gap-2 text-danger-400 hover:text-danger-400 hover:bg-danger-500/10 px-3 py-2 rounded text-sm cursor-pointer transition-colors">
@@ -833,9 +920,8 @@ function DisplayTab({
             <button
               key={color}
               onClick={() => { setEditColor(color); setShowCustomColor(false); }}
-              className={`w-8 h-8 rounded-md cursor-pointer transition-all hover:scale-110 hover:ring-2 hover:ring-white/30 ${
-                editColor === color && !showCustomColor ? 'ring-2 ring-white scale-110' : ''
-              }`}
+              className={`w-8 h-8 rounded-md cursor-pointer transition-all hover:scale-110 hover:ring-2 hover:ring-white/30 ${editColor === color && !showCustomColor ? 'ring-2 ring-white scale-110' : ''
+                }`}
               style={{ backgroundColor: color }}
               title={color}
             />
@@ -846,9 +932,8 @@ function DisplayTab({
               setShowCustomColor(true);
               setTimeout(() => colorInputRef.current?.click(), 50);
             }}
-            className={`w-8 h-8 rounded-md cursor-pointer border-2 border-dashed transition-all hover:scale-110 flex items-center justify-center ${
-              showCustomColor ? 'border-white ring-2 ring-white/30 scale-110' : 'border-[#80848E] hover:border-[#B5BAC1]'
-            }`}
+            className={`w-8 h-8 rounded-md cursor-pointer border-2 border-dashed transition-all hover:scale-110 flex items-center justify-center ${showCustomColor ? 'border-white ring-2 ring-white/30 scale-110' : 'border-[#80848E] hover:border-[#B5BAC1]'
+              }`}
             style={showCustomColor ? { backgroundColor: editColor } : undefined}
             title="Custom color"
           >
@@ -900,37 +985,50 @@ function DisplayTab({
 }
 
 /* ===== Permissions Tab ===== */
-function PermissionsTab({ editPerms, togglePerm }: { editPerms: number; togglePerm: (p: number) => void }) {
+function PermissionsTab({ editPerms, togglePerm, isOwner }: { editPerms: number; togglePerm: (p: number) => void; isOwner: boolean; isModerator?: boolean }) {
+  // Owner: sees and can toggle all permissions. Moderator: only moderation and below (no Administrator / Manage Server / Manage Channels / Manage Roles).
+  const ADMIN_ONLY_PERMS = new Set([
+    Permissions.ADMINISTRATOR, Permissions.MANAGE_SERVER,
+    Permissions.MANAGE_CHANNELS, Permissions.MANAGE_ROLES,
+  ]);
+  const canSeeAdminPerms = isOwner;
+  const canToggleAdminPerm = isOwner;
+
   return (
     <div className="space-y-1 max-w-lg">
-      {Object.entries(Permissions).map(([key, value]) => {
-        const isEnabled = (editPerms & value) !== 0;
-        const isAdmin = value === Permissions.ADMINISTRATOR;
-        return (
-          <div
-            key={key}
-            className={`rounded-lg p-3 transition-colors ${isAdmin && isEnabled ? 'bg-danger-500/10 border border-danger-500/30' : 'hover:bg-layer-3'}`}
-          >
-            <div className="flex items-center justify-between">
-              <div className="flex-1 mr-4">
-                <p className="text-[#B5BAC1] text-sm font-medium">{PERMISSION_LABELS[value]}</p>
-                <p className="text-[#80848E] text-xs mt-0.5">{PERMISSION_DESCRIPTIONS[value]}</p>
+      {Object.entries(Permissions)
+        .filter(([, value]) => canSeeAdminPerms || !ADMIN_ONLY_PERMS.has(value))
+        .map(([key, value]) => {
+          const isEnabled = (editPerms & value) !== 0;
+          const isAdmin = value === Permissions.ADMINISTRATOR;
+          const isDisabledForMod = (isAdmin || ADMIN_ONLY_PERMS.has(value)) && !canToggleAdminPerm;
+          return (
+            <div
+              key={key}
+              className={`rounded-lg p-3 transition-colors ${isAdmin && isEnabled ? 'bg-danger-500/10 border border-danger-500/30' : 'hover:bg-layer-3'} ${isDisabledForMod ? 'opacity-50' : ''}`}
+            >
+              <div className="flex items-center justify-between">
+                <div className="flex-1 mr-4">
+                  <p className="text-[#B5BAC1] text-sm font-medium">{PERMISSION_LABELS[value]}</p>
+                  <p className="text-[#80848E] text-xs mt-0.5">{PERMISSION_DESCRIPTIONS[value]}</p>
+                  {isDisabledForMod && (
+                    <p className="text-warning-400 text-xs mt-0.5 italic">Only the server owner can toggle this permission.</p>
+                  )}
+                </div>
+                {/* Toggle switch */}
+                <button
+                  onClick={() => togglePerm(value)}
+                  disabled={isDisabledForMod}
+                  className={`w-10 h-5 rounded-full relative cursor-pointer transition-colors ${isEnabled ? 'bg-online' : 'bg-layer-5'
+                    } ${isDisabledForMod ? 'cursor-not-allowed' : ''}`}
+                >
+                  <div className={`absolute top-0.5 w-4 h-4 rounded-full bg-white shadow transition-all ${isEnabled ? 'left-5.5' : 'left-0.5'
+                    }`} />
+                </button>
               </div>
-              {/* Toggle switch */}
-              <button
-                onClick={() => togglePerm(value)}
-                className={`w-10 h-5 rounded-full relative cursor-pointer transition-colors ${
-                  isEnabled ? 'bg-online' : 'bg-layer-5'
-                }`}
-              >
-                <div className={`absolute top-0.5 w-4 h-4 rounded-full bg-white shadow transition-all ${
-                  isEnabled ? 'left-5.5' : 'left-0.5'
-                }`} />
-              </button>
             </div>
-          </div>
-        );
-      })}
+          );
+        })}
     </div>
   );
 }
@@ -941,7 +1039,7 @@ function MembersTab({
 }: {
   role: Role;
   members: { _id: string; displayName: string; avatar: string; status: string; username?: string }[];
-  serverMembers: { userId: string; roles: string[] }[];
+  serverMembers: ServerMember[];
   serverId: string;
   onRefreshServer?: () => Promise<void>;
 }) {
@@ -953,15 +1051,26 @@ function MembersTab({
   const [searchingToAdd, setSearchingToAdd] = useState(false);
   const searchTimeoutRef = useRef<ReturnType<typeof setTimeout>>();
 
-  const membersWithRole = serverMembers
-    .filter((sm) => sm.roles.includes(role._id) || role.isDefault)
-    .map((sm) => members.find((m) => m._id === sm.userId))
-    .filter(Boolean) as typeof members;
+  // System roles: members with this server role. Custom roles: members whose customRoleIds include this role.
+  const membersWithRole = role.isSystemRole
+    ? serverMembers
+        .filter((sm) => sm.role === role.type || (role.type === 'member'))
+        .map((sm) => members.find((m) => m._id === sm.userId))
+        .filter(Boolean) as typeof members
+    : serverMembers
+        .filter((sm) => (sm.customRoleIds ?? []).includes(role._id))
+        .map((sm) => members.find((m) => m._id === sm.userId))
+        .filter(Boolean) as typeof members;
 
-  const membersWithoutRole = serverMembers
-    .filter((sm) => !sm.roles.includes(role._id))
-    .map((sm) => members.find((m) => m._id === sm.userId))
-    .filter(Boolean) as typeof members;
+  const membersWithoutRole = role.isSystemRole
+    ? serverMembers
+        .filter((sm) => sm.role !== role.type)
+        .map((sm) => members.find((m) => m._id === sm.userId))
+        .filter(Boolean) as typeof members
+    : serverMembers
+        .filter((sm) => !(sm.customRoleIds ?? []).includes(role._id))
+        .map((sm) => members.find((m) => m._id === sm.userId))
+        .filter(Boolean) as typeof members;
 
   useEffect(() => {
     if (!showAddModal) return;
@@ -974,8 +1083,13 @@ function MembersTab({
       serverApi
         .getMembers(serverId, { search: searchQuery.trim(), limit: 100 })
         .then(({ members: m }) => {
-          const withoutRole = m.filter((u) => !serverMembers.find((sm) => sm.userId === u._id)?.roles.includes(role._id));
-          setSearchResultsToAdd(withoutRole);
+          if (role.isSystemRole) {
+            const withoutRole = m.filter((u) => !serverMembers.find((sm) => sm.userId === u._id) || serverMembers.find((sm) => sm.userId === u._id)?.role !== role.type);
+            setSearchResultsToAdd(withoutRole);
+          } else {
+            const withoutCustomRole = m.filter((u) => !(serverMembers.find((sm) => sm.userId === u._id)?.customRoleIds ?? []).includes(role._id));
+            setSearchResultsToAdd(withoutCustomRole);
+          }
         })
         .catch(() => setSearchResultsToAdd([]))
         .finally(() => setSearchingToAdd(false));
@@ -983,7 +1097,7 @@ function MembersTab({
     return () => {
       if (searchTimeoutRef.current) clearTimeout(searchTimeoutRef.current);
     };
-  }, [showAddModal, searchQuery, serverId, role._id, serverMembers]);
+  }, [showAddModal, searchQuery, serverId, role._id, role.isSystemRole, serverMembers]);
 
   const filteredToAdd = searchQuery.trim()
     ? searchResultsToAdd
@@ -996,26 +1110,37 @@ function MembersTab({
     if (!onRefreshServer) return;
     setAssigning(memberId);
     try {
-      await roleApi.assignRole(serverId, memberId, role._id);
+      if (role.isSystemRole) {
+        await roleApi.assignRole(serverId, memberId, role.type);
+      } else {
+        await roleApi.addCustomRoleToMember(serverId, memberId, role._id);
+      }
       await onRefreshServer();
       setShowAddModal(false);
       toast.success('Member added to role');
-    } catch {
-      toast.error('Failed to add member');
+    } catch (err: unknown) {
+      const msg = (err as { response?: { data?: { error?: string } } })?.response?.data?.error || 'Failed to add member';
+      toast.error(msg);
     } finally {
       setAssigning(null);
     }
   };
 
   const handleRemove = async (memberId: string) => {
-    if (!onRefreshServer || role.isDefault) return;
+    if (!onRefreshServer) return;
+    if (role.isSystemRole && role.type === 'member') return;
     setRemoving(memberId);
     try {
-      await roleApi.removeRole(serverId, memberId, role._id);
+      if (role.isSystemRole) {
+        await roleApi.assignRole(serverId, memberId, 'member');
+      } else {
+        await roleApi.removeCustomRoleFromMember(serverId, memberId, role._id);
+      }
       await onRefreshServer();
       toast.success('Member removed from role');
-    } catch {
-      toast.error('Failed to remove member');
+    } catch (err: unknown) {
+      const msg = (err as { response?: { data?: { error?: string } } })?.response?.data?.error || 'Failed to remove member';
+      toast.error(msg);
     } finally {
       setRemoving(null);
     }
@@ -1027,15 +1152,15 @@ function MembersTab({
         <p className="text-[#80848E] text-xs">
           {membersWithRole.length} member{membersWithRole.length !== 1 ? 's' : ''} with this role
         </p>
-        {!role.isDefault && onRefreshServer && (
-          <button
-            onClick={() => setShowAddModal(true)}
-            className="btn-primary py-1.5 px-3 text-sm flex items-center gap-1.5"
-          >
-            <UserPlus className="w-3.5 h-3.5" />
-            Add Members
-          </button>
-        )}
+        {onRefreshServer && (
+            <button
+              onClick={() => setShowAddModal(true)}
+              className="btn-primary py-1.5 px-3 text-sm flex items-center gap-1.5"
+            >
+              <UserPlus className="w-3.5 h-3.5" />
+              Add Members
+            </button>
+          )}
       </div>
 
       <div className="space-y-0.5">
@@ -1055,12 +1180,12 @@ function MembersTab({
               <span className="text-[#B5BAC1] text-sm block truncate">{m.displayName || m.username}</span>
               {m.username && <span className="text-[#5C5F66] text-2xs">@{m.username}</span>}
             </div>
-            {!role.isDefault && onRefreshServer && (
+            {onRefreshServer && ((role.isSystemRole && role.type !== 'member') || !role.isSystemRole) && (
               <button
                 onClick={() => handleRemove(m._id)}
                 disabled={removing === m._id}
                 className="opacity-0 group-hover:opacity-100 w-7 h-7 rounded flex items-center justify-center text-[#80848E] hover:text-danger-400 hover:bg-danger-500/10 transition-all cursor-pointer"
-                title="Remove from role"
+                title={role.isSystemRole ? 'Remove from role (set to Member)' : 'Remove this role from member'}
               >
                 {removing === m._id ? (
                   <div className="w-3.5 h-3.5 border-2 border-danger-400/30 border-t-danger-400 rounded-full animate-spin" />

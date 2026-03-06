@@ -85,7 +85,7 @@ export default function MentionAutocomplete({
 
     const filteredRoles = roles
       .filter(
-        (r) => !r.isDefault && (r.name?.toLowerCase().includes(q) || r.name?.toLowerCase().startsWith(q))
+        (r) => !r.isSystemRole && (r.name?.toLowerCase().includes(q) || r.name?.toLowerCase().startsWith(q))
       )
       .slice(0, MAX_VISIBLE_ROLES);
     filteredRoles.forEach((role) => result.push({ type: 'role', role }));
@@ -214,9 +214,8 @@ export default function MentionAutocomplete({
             ref={(el) => { itemRefs.current[i] = el; }}
             type="button"
             onClick={() => handleSelect(opt)}
-            className={`w-full flex items-center gap-3 px-3 py-2 text-left cursor-pointer transition-colors ${
-              i === selectedIndex ? 'bg-layer-4' : 'hover:bg-layer-3'
-            }`}
+            className={`w-full flex items-center gap-3 px-3 py-2 text-left cursor-pointer transition-colors ${i === selectedIndex ? 'bg-layer-4' : 'hover:bg-layer-3'
+              }`}
           >
             {opt.type === 'member' ? (
               <>

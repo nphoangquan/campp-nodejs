@@ -1,19 +1,11 @@
 import { Router } from 'express';
 import { authenticate } from '../middleware/auth.middleware';
-import {
-  getMessages,
-  sendMessage,
-  editMessage,
-  deleteMessage,
-  toggleReaction,
-  togglePin,
-  getPinnedMessages,
-  searchMessages,
-  markChannelRead,
-} from '../controllers/message.controller';
+import { getMessages, sendMessage, editMessage, deleteMessage } from '../controllers/message.controller';
+import { toggleReaction } from '../controllers/reaction.controller';
+import { togglePin, getPinnedMessages } from '../controllers/pin.controller';
+import { markChannelRead } from '../controllers/readState.controller';
 
 const router = Router();
-
 router.use(authenticate);
 
 router.post('/:channelId/read', markChannelRead);

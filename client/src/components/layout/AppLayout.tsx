@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, useRef } from 'react';
 import { useParams, useNavigate, useLocation } from 'react-router-dom';
 import { useAuthStore } from '../../stores/useAuthStore';
 import { useServerStore } from '../../stores/useServerStore';
@@ -22,6 +22,7 @@ import DMSidebar from '../dm/DMSidebar';
 import DMChat from '../dm/DMChat';
 import FriendsPage from '../dm/FriendsPage';
 import InboxButton from '../ui/InboxButton';
+import VoiceCallView from '@/components/voice/VoiceCallView';
 import type { Message, DirectMessage } from '../../types';
 
 type AppView = 'server' | 'dm';
@@ -37,10 +38,9 @@ export default function AppLayout() {
   const effectiveChannelId = isDMView ? urlConversationId : urlChannelId;
 
   const { accessToken, logout: authLogout } = useAuthStore();
-  const { currentServer, currentChannel, setServers, setChannelData, setMembers, setCurrentServer, setCurrentChannel, addServer, updateMemberStatus, setUnreadCounts, clearUnread, incrementUnread } = useServerStore();
-  const { setMessages, setCurrentChannelId, addMessage, updateMessage, removeMessage, updateReactions, setHasMore, setLoading, clear: clearMessages, replaceOptimisticMessage, hasCachedMessages } = useMessageStore();
-  const currentUser = useAuthStore((s) => s.user);
-  const { setCurrentConversation, addMessage: addDM, conversations, setFriends, setConversations } = useDMStore();
+  const { servers, currentServer, currentChannel, setServers, setChannelData, setMembers, setCurrentServer, setCurrentChannel, addServer, setUnreadCounts, clearUnread } = useServerStore();
+  const { setMessages, setCurrentChannelId, setHasMore, setLoading, clear: clearMessages, hasCachedMessages } = useMessageStore();
+  const { setCurrentConversation, conversations } = useDMStore();
 
   const isDesktop = useMediaQuery('(min-width: 1024px)');
   const isTabletOrLarger = useMediaQuery('(min-width: 768px)');
@@ -53,6 +53,40 @@ export default function AppLayout() {
   const [channelSidebarOpen, setChannelSidebarOpen] = useState(false);
   const [memberListOpen, setMemberListOpen] = useState(false);
   const [dmSidebarOpen, setDmSidebarOpen] = useState(false);
+  type VoicePanelMode = 'center' | 'dock' | 'bubble';
+  const [voicePanelMode, setVoicePanelMode] = useState<VoicePanelMode>('bubble');
+
+  const voiceConnected = useVoiceStore((s) => s.connected);
+  const voiceChannelName = useVoiceStore((s) => s.channelName);
+
+  const prevVoiceConnectedRef = useRef<boolean>(false);
+  useEffect(() => {
+    // When user joins a voice call, open in center (largest) first.
+    // After that, user can dock/bubble manually.
+    const prev = prevVoiceConnectedRef.current;
+    if (!prev && voiceConnected) {
+      setVoicePanelMode('center');
+    }
+    prevVoiceConnectedRef.current = voiceConnected;
+  }, [voiceConnected]);
+
+  // Auto-dock ONLY when user switches channels while in center mode.
+  // This avoids immediately docking again when user manually expands on a text channel.
+  const prevChannelIdRef = useRef<string | null>(null);
+  const prevVoicePanelModeRef = useRef<VoicePanelMode>('bubble');
+  useEffect(() => {
+    const prevChannelId = prevChannelIdRef.current;
+    const prevMode = prevVoicePanelModeRef.current;
+    const nextChannelId = currentChannel?._id ?? null;
+
+    const channelChanged = prevChannelId !== null && nextChannelId !== prevChannelId;
+    if (voiceConnected && channelChanged && prevMode === 'center' && currentChannel?.type === 'text') {
+      setVoicePanelMode('dock');
+    }
+
+    prevChannelIdRef.current = nextChannelId;
+    prevVoicePanelModeRef.current = voicePanelMode;
+  }, [voiceConnected, voicePanelMode, currentChannel?._id, currentChannel?.type]);
 
   useEffect(() => {
     serverApi.getMyServers()
@@ -78,28 +112,32 @@ export default function AppLayout() {
     return () => clearTimeout(timer);
   }, [requestPermission]);
 
+  // Keep socket + voice connection stable across navigation inside the app.
+  // Only disconnect when auth token changes (logout) or component unmounts.
   useEffect(() => {
     if (!accessToken) return;
     const socket = connectSocket();
 
     socket.on('messageReceived', (message: Message) => {
-      const store = useServerStore.getState();
-      if (message.channelId === store.currentChannel?._id) {
+      const serverStore = useServerStore.getState();
+      const authStore = useAuthStore.getState();
+      if (message.channelId === serverStore.currentChannel?._id) {
         const msgStore = useMessageStore.getState();
-        const messages = msgStore.getMessagesForChannel(store.currentChannel?._id);
-        const isOwnMessage = message.authorId._id === currentUser?._id;
+        const messages = msgStore.getMessagesForChannel(serverStore.currentChannel?._id);
+        const isOwnMessage = message.authorId._id === authStore.user?._id;
         const tempMsg = messages.find((m) => m._id.startsWith('temp-'));
         if (isOwnMessage && tempMsg) {
-          replaceOptimisticMessage(tempMsg._id, message);
+          useMessageStore.getState().replaceOptimisticMessage(tempMsg._id, message);
         } else {
-          addMessage(message);
+          useMessageStore.getState().addMessage(message);
         }
-      } else if (message.channelId && store.currentServer) {
-        incrementUnread(message.channelId);
-        const isMentioned = (message.mentions ?? []).some((id) => id === currentUser?._id || (typeof id === 'object' && (id as { _id?: string })?._id === currentUser?._id));
-        if (message.authorId._id !== currentUser?._id && isMentioned && document.visibilityState === 'hidden') {
+      } else if (message.channelId && serverStore.currentServer) {
+        serverStore.incrementUnread(message.channelId);
+        const meId = authStore.user?._id;
+        const isMentioned = (message.mentions ?? []).some((id) => id === meId || (typeof id === 'object' && (id as { _id?: string })?._id === meId));
+        if (message.authorId._id !== meId && isMentioned && document.visibilityState === 'hidden') {
           const author = (message.authorId as { displayName?: string }).displayName || 'Someone';
-          const allChannels = [...store.uncategorizedChannels, ...store.categories.flatMap((c) => c.channels || [])];
+          const allChannels = [...serverStore.uncategorizedChannels, ...serverStore.categories.flatMap((c) => c.channels || [])];
           const ch = allChannels.find((c) => c._id === message.channelId);
           const channelName = ch?.name ?? 'channel';
           const body = message.content ? (message.content.length > 80 ? `${message.content.slice(0, 77)}...` : message.content) : 'Sent an attachment';
@@ -109,17 +147,17 @@ export default function AppLayout() {
     });
 
     socket.on('messageUpdated', (message: Message) => {
-      updateMessage(message);
+      useMessageStore.getState().updateMessage(message);
     });
 
     socket.on('messageDeleted', ({ messageId }: { messageId: string }) => {
-      removeMessage(messageId);
+      useMessageStore.getState().removeMessage(messageId);
     });
 
     socket.on('userStatusChanged', ({ userId, status }: { userId: string; status: string }) => {
-      updateMemberStatus(userId, status);
+      useServerStore.getState().updateMemberStatus(userId, status);
       useDMStore.getState().updateParticipantStatus(userId, status);
-      if (userId === currentUser?._id) {
+      if (userId === useAuthStore.getState().user?._id) {
         useAuthStore.getState().setUserStatus(status as import('../../types').UserStatus);
       }
     });
@@ -129,11 +167,11 @@ export default function AppLayout() {
     });
 
     socket.on('dmReceived', (message: DirectMessage) => {
-      const store = useDMStore.getState();
-      if (message.conversationId === store.currentConversation?._id) {
-        addDM(message);
+      const dmStore = useDMStore.getState();
+      if (message.conversationId === dmStore.currentConversation?._id) {
+        dmStore.addMessage(message);
       }
-      store.updateConversationLastMessage(message.conversationId, message);
+      dmStore.updateConversationLastMessage(message.conversationId, message);
     });
 
     socket.on('voiceStateUpdate', (data: { channelId: string; users: VoiceUser[] }) => {
@@ -141,16 +179,16 @@ export default function AppLayout() {
     });
 
     socket.on('reactionUpdated', (data: { messageId: string; reactions: { emoji: string; users: string[] }[] }) => {
-      updateReactions(data.messageId, data.reactions);
+      useMessageStore.getState().updateReactions(data.messageId, data.reactions);
     });
 
     socket.on('friendListUpdate', (payload?: { type?: string; acceptedBy?: string }) => {
       friendApi.getFriends()
-        .then((data) => setFriends(data.friends, data.incoming, data.outgoing))
-        .catch(() => {});
+        .then((data) => useDMStore.getState().setFriends(data.friends, data.incoming, data.outgoing))
+        .catch(() => { });
       dmApi.getConversations()
-        .then(({ conversations: c }) => setConversations(c))
-        .catch(() => {});
+        .then(({ conversations: c }) => useDMStore.getState().setConversations(c))
+        .catch(() => { });
       if (payload?.type === 'accepted' && payload?.acceptedBy) {
         toast.success(`${payload.acceptedBy} accepted your friend request`);
       }
@@ -160,27 +198,28 @@ export default function AppLayout() {
       leaveVoiceChannel();
       disconnectSocket();
     };
-  }, [accessToken, addMessage, updateMessage, removeMessage, updateMemberStatus, addDM, incrementUnread, updateReactions, setFriends, setConversations, replaceOptimisticMessage, currentUser?._id, showNotification]);
+  }, [accessToken, showNotification]);
 
   useEffect(() => {
-    if (!currentServer) {
+    const serverId = currentServer?._id;
+    if (!serverId) {
       setChannelData([], []);
       setMembers([]);
       return;
     }
 
-    serverApi.getChannels(currentServer._id)
+    serverApi.getChannels(serverId)
       .then(({ categories, uncategorized }) => setChannelData(categories, uncategorized))
       .catch(console.error);
 
-    serverApi.getUnreadCounts(currentServer._id)
+    serverApi.getUnreadCounts(serverId)
       .then(({ unreadCounts }) => setUnreadCounts(unreadCounts))
       .catch(console.error);
 
-    serverApi.getMembers(currentServer._id, { limit: 200 })
+    serverApi.getMembers(serverId, { limit: 200 })
       .then(({ members }) => setMembers(members))
       .catch(console.error);
-  }, [currentServer, setChannelData, setMembers, setUnreadCounts]);
+  }, [currentServer?._id, setChannelData, setMembers, setUnreadCounts]);
 
   // Restore state from URL on load / refresh
   useEffect(() => {
@@ -320,13 +359,24 @@ export default function AppLayout() {
     setCurrentChannel(null);
     setCurrentConversationId(null);
     clearMessages();
+
+    // Optimistic: show new server and URL immediately so sync effect doesn't revert to old server
+    const cached = servers.find((s) => s._id === serverId);
+    if (cached) {
+      setCurrentServer(cached);
+    }
+    navigate(`/channels/${serverId}`);
+
     try {
       const { server } = await serverApi.getServer(serverId);
       addServer(server);
       setCurrentServer(server);
-      navigate(`/channels/${serverId}`);
+      if (window.location.pathname !== `/channels/${serverId}`) {
+        navigate(`/channels/${serverId}`, { replace: true });
+      }
     } catch (error) {
       console.error('Failed to load server:', error);
+      setCurrentServer(null);
       navigate('/channels');
     }
   };
@@ -377,17 +427,89 @@ export default function AppLayout() {
         isDesktop ? (
           <>
             {/* Desktop: original 3-column layout */}
-            <ChannelSidebar onLogout={handleLogout} />
-            <ChatArea onOpenDM={(id) => navigate(`/channels/@me/${id}`)} />
-            {currentServer && <MemberList onOpenDM={(id) => navigate(`/channels/@me/${id}`)} />}
+            <ChannelSidebar
+              onLogout={handleLogout}
+              onReopenVoicePanel={() => setVoicePanelMode('center')}
+            />
+            <>
+              {/* Center (wide) voice view like original (figure 1) */}
+              {voiceConnected && voicePanelMode === 'center' ? (
+                <div className="flex-1 flex min-w-0">
+                  <VoiceCallView onOpenDM={(id: string) => navigate(`/channels/@me/${id}`)} />
+                  <button
+                    type="button"
+                    onClick={() => setVoicePanelMode('dock')}
+                    className="fixed bottom-4 right-4 z-50 bg-layer-3 border border-white/10 text-white px-3 py-2 rounded-full shadow-xl hover:bg-layer-4 cursor-pointer flex items-center gap-2"
+                    title="Thu nhỏ"
+                  >
+                    <span className="w-2 h-2 rounded-full bg-online" />
+                    <span className="text-sm font-medium">Thu nhỏ</span>
+                  </button>
+                </div>
+              ) : (
+                <>
+                  <ChatArea onOpenDM={(id: string) => navigate(`/channels/@me/${id}`)} />
+                  {currentServer && <MemberList onOpenDM={(id: string) => navigate(`/channels/@me/${id}`)} />}
+                </>
+              )}
+
+              {/* Voice call dock: keep call running while navigating text channels/servers */}
+              {voiceConnected && voicePanelMode !== 'center' && (
+                <div className="fixed bottom-4 right-4 z-50">
+                  {/* Bubble (small) */}
+                  {voicePanelMode === 'bubble' && (
+                    <button
+                      type="button"
+                      onClick={() => setVoicePanelMode('center')}
+                      className="bg-layer-3 border border-white/10 text-white px-3 py-2 rounded-full shadow-xl hover:bg-layer-4 cursor-pointer flex items-center gap-2"
+                      title="Mở voice"
+                    >
+                      <span className="w-2 h-2 rounded-full bg-online" />
+                      <span className="text-sm font-medium truncate max-w-[220px]">{voiceChannelName || 'Voice Channel'}</span>
+                    </button>
+                  )}
+
+                  {/* Dock (corner) */}
+                  {voicePanelMode === 'dock' && (
+                    <div className="w-[420px] h-[520px] bg-layer-2 rounded-xl shadow-2xl border border-white/10 overflow-hidden">
+                      <div className="h-10 px-3 flex items-center justify-between bg-layer-3 border-b border-white/10">
+                        <div className="text-[#B5BAC1] text-sm truncate">
+                          Voice: <span className="text-white font-medium">{voiceChannelName || 'Voice Channel'}</span>
+                        </div>
+                        <div className="flex items-center gap-2">
+                          <button
+                            type="button"
+                            onClick={() => setVoicePanelMode('center')}
+                            className="text-[#80848E] hover:text-white text-sm px-2 py-1 rounded hover:bg-layer-4 cursor-pointer"
+                            title="Mở lớn"
+                          >
+                            Mở lớn
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setVoicePanelMode('bubble')}
+                            className="text-[#80848E] hover:text-white text-sm px-2 py-1 rounded hover:bg-layer-4 cursor-pointer"
+                            title="Thu nhỏ"
+                          >
+                            Thu nhỏ
+                          </button>
+                        </div>
+                      </div>
+                      <div className="h-[calc(520px-40px)]">
+                        <VoiceCallView onOpenDM={(id: string) => navigate(`/channels/@me/${id}`)} />
+                      </div>
+                    </div>
+                  )}
+                </div>
+              )}
+            </>
           </>
         ) : (
           <>
             {/* Mobile/Tablet: overlay sidebars */}
             <div
-              className={`fixed inset-0 z-40 transition-opacity duration-200 ${
-                channelSidebarOpen ? 'opacity-100 pointer-events-auto' : 'opacity-0 pointer-events-none'
-              }`}
+              className={`fixed inset-0 z-40 transition-opacity duration-200 ${channelSidebarOpen ? 'opacity-100 pointer-events-auto' : 'opacity-0 pointer-events-none'
+                }`}
             >
               <div
                 className="absolute inset-0 bg-black/60"
@@ -395,9 +517,8 @@ export default function AppLayout() {
                 aria-hidden="true"
               />
               <div
-                className={`absolute left-[72px] top-0 bottom-0 w-60 bg-layer-1 flex flex-col z-50 shadow-xl transition-transform duration-200 ${
-                  channelSidebarOpen ? 'translate-x-0' : '-translate-x-full'
-                }`}
+                className={`absolute left-[72px] top-0 bottom-0 w-60 bg-layer-1 flex flex-col z-50 shadow-xl transition-transform duration-200 ${channelSidebarOpen ? 'translate-x-0' : '-translate-x-full'
+                  }`}
                 role="navigation"
                 aria-label="Channel list"
               >
@@ -405,12 +526,13 @@ export default function AppLayout() {
                   onLogout={handleLogout}
                   onClose={() => setChannelSidebarOpen(false)}
                   onChannelSelect={() => setChannelSidebarOpen(false)}
+                  onReopenVoicePanel={() => setVoicePanelMode('center')}
                 />
               </div>
             </div>
 
             <ChatArea
-              onOpenDM={(id) => navigate(`/channels/@me/${id}`)}
+              onOpenDM={(id: string) => navigate(`/channels/@me/${id}`)}
               onOpenChannelSidebar={() => setChannelSidebarOpen(true)}
               onOpenMemberList={() => setMemberListOpen(true)}
               showChannelMenu
@@ -419,9 +541,8 @@ export default function AppLayout() {
 
             {currentServer && (
               <div
-                className={`fixed inset-0 z-40 transition-opacity duration-200 ${
-                  memberListOpen ? 'opacity-100 pointer-events-auto' : 'opacity-0 pointer-events-none'
-                }`}
+                className={`fixed inset-0 z-40 transition-opacity duration-200 ${memberListOpen ? 'opacity-100 pointer-events-auto' : 'opacity-0 pointer-events-none'
+                  }`}
               >
                 <div
                   className="absolute inset-0 bg-black/60"
@@ -429,14 +550,13 @@ export default function AppLayout() {
                   aria-hidden="true"
                 />
                 <div
-                  className={`absolute right-0 top-0 bottom-0 w-60 bg-layer-1 z-50 shadow-xl transition-transform duration-200 ${
-                    memberListOpen ? 'translate-x-0' : 'translate-x-full'
-                  }`}
+                  className={`absolute right-0 top-0 bottom-0 w-60 bg-layer-1 z-50 shadow-xl transition-transform duration-200 ${memberListOpen ? 'translate-x-0' : 'translate-x-full'
+                    }`}
                   role="complementary"
                   aria-label="Member list"
                 >
                   <MemberList
-                    onOpenDM={(id) => navigate(`/channels/@me/${id}`)}
+                    onOpenDM={(id: string) => navigate(`/channels/@me/${id}`)}
                     onClose={() => setMemberListOpen(false)}
                     showCloseButton
                   />
@@ -477,9 +597,8 @@ export default function AppLayout() {
         <>
           {/* Mobile: DM sidebar overlay + menu button in chat */}
           <div
-            className={`fixed inset-0 z-40 transition-opacity duration-200 ${
-              dmSidebarOpen ? 'opacity-100 pointer-events-auto' : 'opacity-0 pointer-events-none'
-            }`}
+            className={`fixed inset-0 z-40 transition-opacity duration-200 ${dmSidebarOpen ? 'opacity-100 pointer-events-auto' : 'opacity-0 pointer-events-none'
+              }`}
           >
             <div
               className="absolute inset-0 bg-black/60"
@@ -487,9 +606,8 @@ export default function AppLayout() {
               aria-hidden="true"
             />
             <div
-              className={`absolute left-[72px] top-0 bottom-0 w-60 bg-layer-1 flex flex-col z-50 shadow-xl transition-transform duration-200 ${
-                dmSidebarOpen ? 'translate-x-0' : '-translate-x-full'
-              }`}
+              className={`absolute left-[72px] top-0 bottom-0 w-60 bg-layer-1 flex flex-col z-50 shadow-xl transition-transform duration-200 ${dmSidebarOpen ? 'translate-x-0' : '-translate-x-full'
+                }`}
               role="navigation"
               aria-label="Direct messages"
             >

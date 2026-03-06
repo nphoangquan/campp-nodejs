@@ -92,6 +92,12 @@ export async function sendFriendRequestByUsername(req: Request, res: Response): 
       return;
     }
 
+    // Privacy check: does target allow friend requests?
+    if (target.allowFriendRequests === 'none') {
+      res.status(403).json({ error: 'This user is not accepting friend requests' });
+      return;
+    }
+
     currentUser.friendRequests.outgoing.push(targetId as any);
     target.friendRequests.incoming.push(userId as any);
     await Promise.all([currentUser.save(), target.save()]);
@@ -136,6 +142,12 @@ export async function sendFriendRequest(req: Request, res: Response): Promise<vo
 
     if (currentUser.friendRequests.incoming.some((f) => f.toString() === targetId)) {
       res.status(400).json({ error: 'This user already sent you a request. Accept it instead.' });
+      return;
+    }
+
+    // Privacy check: does target allow friend requests?
+    if (targetUser.allowFriendRequests === 'none') {
+      res.status(403).json({ error: 'This user is not accepting friend requests' });
       return;
     }
 

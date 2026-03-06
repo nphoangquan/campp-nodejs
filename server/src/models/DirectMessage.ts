@@ -10,6 +10,7 @@ export interface IDirectMessage extends Document {
     name: string;
     size: number;
   }[];
+  readBy: mongoose.Types.ObjectId[];
   editedAt: Date | null;
   deleted: boolean;
   createdAt: Date;
@@ -41,6 +42,7 @@ const directMessageSchema = new Schema<IDirectMessage>(
         size: { type: Number, required: true },
       },
     ],
+    readBy: [{ type: Schema.Types.ObjectId, ref: 'User' }],
     editedAt: { type: Date, default: null },
     deleted: { type: Boolean, default: false },
   },

@@ -16,7 +16,7 @@ export interface IAuditLog extends Document {
   serverId: mongoose.Types.ObjectId;
   action: AuditAction;
   moderatorId: mongoose.Types.ObjectId;
-  targetId: mongoose.Types.ObjectId;
+  targetId?: mongoose.Types.ObjectId;
   reason: string;
   metadata: Record<string, unknown>;
   createdAt: Date;
@@ -41,7 +41,7 @@ const auditLogSchema = new Schema<IAuditLog>(
     targetId: {
       type: Schema.Types.ObjectId,
       ref: 'User',
-      required: true,
+      required: false,
     },
     reason: {
       type: String,

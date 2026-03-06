@@ -39,10 +39,10 @@ export async function resolveMentions(
         serverId,
         name: { $regex: new RegExp(`^${roleName.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`, 'i') },
       });
-      if (role && !role.isDefault) {
+      if (role && !role.isSystemRole) {
         for (const m of server.members) {
           const uid = m.userId.toString();
-          const hasRole = m.roles.some((r) => r.toString() === role._id.toString());
+          const hasRole = m.customRoleIds.some((id: mongoose.Types.ObjectId) => id.toString() === role._id.toString());
           if (hasRole && uid !== authorId && !mentionSet.has(uid)) {
             mentionIds.push(m.userId);
             mentionSet.add(uid);

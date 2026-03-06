@@ -84,11 +84,11 @@ export async function updatePassword(req: Request, res: Response): Promise<void>
 
 export async function toggleMuteServer(req: Request, res: Response): Promise<void> {
   const userId = req.user!.userId;
-    const serverId = typeof req.params.serverId === 'string' ? req.params.serverId : req.params.serverId?.[0];
-    if (!serverId) {
-      res.status(400).json({ error: 'Server ID required' });
-      return;
-    }
+  const serverId = typeof req.params.serverId === 'string' ? req.params.serverId : req.params.serverId?.[0];
+  if (!serverId) {
+    res.status(400).json({ error: 'Server ID required' });
+    return;
+  }
 
   try {
     const server = await ServerModel.findById(serverId);
@@ -137,5 +137,59 @@ export async function getMutedServers(req: Request, res: Response): Promise<void
   } catch (error) {
     console.error('Get muted servers error:', error);
     res.status(500).json({ error: 'Failed to load settings' });
+  }
+}
+
+export async function updatePrivacySettings(req: Request, res: Response): Promise<void> {
+  const userId = req.user!.userId;
+  const { allowDMs, allowFriendRequests } = req.body;
+
+  try {
+    const updates: Record<string, unknown> = {};
+    if (typeof allowDMs === 'boolean') updates.allowDMs = allowDMs;
+    if (['everyone', 'friends_of_friends', 'none'].includes(allowFriendRequests)) {
+      updates.allowFriendRequests = allowFriendRequests;
+    }
+
+    if (Object.keys(updates).length === 0) {
+      res.status(400).json({ error: 'No valid privacy settings provided' }); return;
+    }
+
+    const updated = await User.findByIdAndUpdate(userId, updates, { returnDocument: 'after' });
+    if (!updated) { res.status(404).json({ error: 'User not found' }); return; }
+
+    res.json({
+      allowDMs: updated.allowDMs,
+      allowFriendRequests: updated.allowFriendRequests,
+    });
+  } catch (error) {
+    console.error('Update privacy settings error:', error);
+    res.status(500).json({ error: 'Failed to update privacy settings' });
+  }
+}
+
+export async function updateNotificationSettings(req: Request, res: Response): Promise<void> {
+  const userId = req.user!.userId;
+  const { notificationSound, desktopNotifications } = req.body;
+
+  try {
+    const updates: Record<string, unknown> = {};
+    if (typeof notificationSound === 'boolean') updates.notificationSound = notificationSound;
+    if (typeof desktopNotifications === 'boolean') updates.desktopNotifications = desktopNotifications;
+
+    if (Object.keys(updates).length === 0) {
+      res.status(400).json({ error: 'No valid notification settings provided' }); return;
+    }
+
+    const updated = await User.findByIdAndUpdate(userId, updates, { returnDocument: 'after' });
+    if (!updated) { res.status(404).json({ error: 'User not found' }); return; }
+
+    res.json({
+      notificationSound: updated.notificationSound,
+      desktopNotifications: updated.desktopNotifications,
+    });
+  } catch (error) {
+    console.error('Update notification settings error:', error);
+    res.status(500).json({ error: 'Failed to update notification settings' });
   }
 }

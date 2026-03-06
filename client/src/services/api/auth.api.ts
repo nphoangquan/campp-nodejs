@@ -25,4 +25,19 @@ export const authApi = {
     const res = await apiClient.get<{ user: User }>('/auth/me');
     return res.data;
   },
+
+  forgotPassword: async (email: string): Promise<{ message: string }> => {
+    const res = await apiClient.post<{ message: string }>('/auth/forgot-password', { email });
+    return res.data;
+  },
+
+  verifyOtp: async (email: string, code: string): Promise<{ verified: boolean }> => {
+    const res = await apiClient.post<{ verified: boolean }>('/auth/verify-otp', { email, code });
+    return res.data;
+  },
+
+  resetPassword: async (email: string, code: string, newPassword: string): Promise<{ message: string }> => {
+    const res = await apiClient.post<{ message: string }>('/auth/reset-password', { email, code, newPassword });
+    return res.data;
+  },
 };

@@ -1,28 +1,15 @@
 import { Router } from 'express';
 import { authenticate } from '../middleware/auth.middleware';
 import {
-  createServer,
-  getServer,
-  updateServer,
-  deleteServer,
-  regenerateInviteCode,
-  joinServerByInvite,
-  leaveServer,
-  getServerMembers,
-  getUserServers,
-  getTemplates,
-  createCategory,
-  updateCategory,
-  deleteCategory,
-  createChannel,
-  updateChannel,
-  deleteChannel,
-  getServerChannels,
+  createServer, getServer, updateServer, deleteServer,
+  regenerateInviteCode, joinServerByInvite, leaveServer,
+  getServerMembers, getUserServers, getTemplates, transferOwnership,
 } from '../controllers/server.controller';
-import { getUnreadCounts } from '../controllers/message.controller';
+import { createCategory, updateCategory, deleteCategory, reorderCategories } from '../controllers/category.controller';
+import { createChannel, updateChannel, deleteChannel, getServerChannels, updateChannelPermissions, reorderChannels } from '../controllers/channel.controller';
+import { getUnreadCounts } from '../controllers/readState.controller';
 
 const router = Router();
-
 router.use(authenticate);
 
 // Server
@@ -37,16 +24,20 @@ router.delete('/:serverId', deleteServer);
 router.post('/join/:inviteCode', joinServerByInvite);
 router.post('/:serverId/leave', leaveServer);
 router.get('/:serverId/members', getServerMembers);
+router.post('/:serverId/transfer-ownership', transferOwnership);
 
 // Category
 router.post('/:serverId/categories', createCategory);
 router.patch('/categories/:categoryId', updateCategory);
 router.delete('/categories/:categoryId', deleteCategory);
+router.patch('/:serverId/categories/reorder', reorderCategories);
 
 // Channel
 router.post('/:serverId/channels', createChannel);
 router.get('/:serverId/channels', getServerChannels);
 router.patch('/channels/:channelId', updateChannel);
 router.delete('/channels/:channelId', deleteChannel);
+router.patch('/channels/:channelId/permissions', updateChannelPermissions);
+router.patch('/:serverId/channels/reorder', reorderChannels);
 
 export default router;
