@@ -34,11 +34,17 @@ export interface ServerData {
   updatedAt: string;
 }
 
+export type MemberRole = 'admin' | 'moderator' | 'member';
+
 export interface ServerMember {
   userId: string;
-  roles: string[];
+  role: MemberRole;
+  customRoleIds?: string[];
+  isBooster: boolean;
+  isVip: boolean;
   joinedAt: string;
   nickname: string;
+  mutedUntil: string | null;
 }
 
 export interface Category {
@@ -97,14 +103,17 @@ export interface Reaction {
   users: string[];
 }
 
+export type RoleType = 'admin' | 'moderator' | 'member';
+
 export interface Role {
   _id: string;
   name: string;
+  type: RoleType;
   color: string;
   permissions: number;
   position: number;
   serverId: string;
-  isDefault: boolean;
+  isSystemRole: boolean;
   createdAt: string;
 }
 
@@ -129,18 +138,21 @@ export interface AuditLogEntry {
 }
 
 export const Permissions = {
-  ADMINISTRATOR:    1 << 0,
-  MANAGE_SERVER:    1 << 1,
-  MANAGE_CHANNELS:  1 << 2,
-  MANAGE_ROLES:     1 << 3,
-  KICK_MEMBERS:     1 << 4,
-  BAN_MEMBERS:      1 << 5,
-  MANAGE_MESSAGES:  1 << 6,
-  SEND_MESSAGES:    1 << 7,
-  READ_MESSAGES:    1 << 8,
-  ATTACH_FILES:     1 << 9,
-  ADD_REACTIONS:    1 << 10,
-  MUTE_MEMBERS:     1 << 11,
+  ADMINISTRATOR: 1 << 0,
+  MANAGE_SERVER: 1 << 1,
+  MANAGE_CHANNELS: 1 << 2,
+  MANAGE_ROLES: 1 << 3,
+  KICK_MEMBERS: 1 << 4,
+  BAN_MEMBERS: 1 << 5,
+  MANAGE_MESSAGES: 1 << 6,
+  SEND_MESSAGES: 1 << 7,
+  READ_MESSAGES: 1 << 8,
+  ATTACH_FILES: 1 << 9,
+  ADD_REACTIONS: 1 << 10,
+  MUTE_MEMBERS: 1 << 11,
+  CONNECT_VOICE: 1 << 12,
+  SPEAK_VOICE: 1 << 13,
+  VIDEO_VOICE: 1 << 14,
 } as const;
 
 export const PERMISSION_LABELS: Record<number, string> = {
@@ -156,6 +168,9 @@ export const PERMISSION_LABELS: Record<number, string> = {
   [Permissions.ATTACH_FILES]: 'Attach Files',
   [Permissions.ADD_REACTIONS]: 'Add Reactions',
   [Permissions.MUTE_MEMBERS]: 'Mute Members',
+  [Permissions.CONNECT_VOICE]: 'Connect to Voice',
+  [Permissions.SPEAK_VOICE]: 'Speak in Voice',
+  [Permissions.VIDEO_VOICE]: 'Use Video',
 };
 
 export interface Conversation {
@@ -178,6 +193,7 @@ export interface DirectMessage {
   authorId: User;
   content: string;
   attachments: Attachment[];
+  readBy?: string[];
   editedAt: string | null;
   deleted: boolean;
   createdAt: string;

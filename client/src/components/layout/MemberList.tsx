@@ -1,6 +1,7 @@
 import { useState, useEffect, useRef, useCallback } from 'react';
+import { createPortal } from 'react-dom';
 import { VariableSizeList as List } from 'react-window';
-import { MoreVertical, X, Crown, Search } from 'lucide-react';
+import { MoreVertical, X, Crown, Search, Shield } from 'lucide-react';
 import UserProfilePopup from '../ui/UserProfilePopup';
 import { useServerStore } from '../../stores/useServerStore';
 import { useAuthStore } from '../../stores/useAuthStore';
@@ -19,6 +20,7 @@ export default function MemberList({ onOpenDM, onClose, showCloseButton }: Props
   const { members, currentServer } = useServerStore();
   const user = useAuthStore((s) => s.user);
   const [menuMemberId, setMenuMemberId] = useState<string | null>(null);
+  const [menuPosition, setMenuPosition] = useState<{ x: number; y: number } | null>(null);
   const [showReasonModal, setShowReasonModal] = useState<{ action: string; memberId: string; memberName: string } | null>(null);
   const [reason, setReason] = useState('');
   const [muteDuration, setMuteDuration] = useState(5);
@@ -29,8 +31,19 @@ export default function MemberList({ onOpenDM, onClose, showCloseButton }: Props
   const [searching, setSearching] = useState(false);
   const searchTimeoutRef = useRef<ReturnType<typeof setTimeout>>();
   const menuRef = useRef<HTMLDivElement>(null);
+  const [showRoleSubmenu, setShowRoleSubmenu] = useState(false);
+  const [assigningRole, setAssigningRole] = useState<string | null>(null);
 
   const isOwner = currentServer?.ownerId === user?._id;
+
+  // Check if user has moderator-level access
+  const getUserRole = () => {
+    if (!currentServer || !user) return 'member';
+    const sm = currentServer.members.find((m) => m.userId === user._id);
+    return sm?.role || 'member';
+  };
+  const userRole = getUserRole();
+  const canManageMembers = isOwner || userRole === 'admin' || userRole === 'moderator';
 
   useEffect(() => {
     if (!currentServer || !searchQuery.trim()) {
@@ -52,13 +65,20 @@ export default function MemberList({ onOpenDM, onClose, showCloseButton }: Props
 
   useEffect(() => {
     if (!currentServer) return;
-    roleApi.getRoles(currentServer._id).then(({ roles: r }) => setRoles(r)).catch(() => {});
+    roleApi.getRoles(currentServer._id).then(({ roles: r }) => setRoles(r)).catch(() => { });
   }, [currentServer?._id]);
+
+  // Refetch roles when opening member menu so custom roles (created by admin/moderator) are included
+  useEffect(() => {
+    if (!menuMemberId || !currentServer) return;
+    roleApi.getRoles(currentServer._id).then(({ roles: r }) => setRoles(r)).catch(() => {});
+  }, [menuMemberId, currentServer?._id]);
 
   useEffect(() => {
     const handleClick = (e: MouseEvent) => {
       if (menuRef.current && !menuRef.current.contains(e.target as Node)) {
         setMenuMemberId(null);
+        setShowRoleSubmenu(false);
       }
     };
     if (menuMemberId) document.addEventListener('mousedown', handleClick);
@@ -76,10 +96,15 @@ export default function MemberList({ onOpenDM, onClose, showCloseButton }: Props
   const getMemberHighestRole = (memberId: string): Role | null => {
     if (!currentServer) return null;
     const serverMember = currentServer.members.find((m) => m.userId === memberId);
-    if (!serverMember || serverMember.roles.length === 0) return null;
-    const memberRoles = roles.filter((r) => serverMember.roles.includes(r._id) && !r.isDefault);
-    if (memberRoles.length === 0) return null;
-    return memberRoles.sort((a, b) => b.position - a.position)[0];
+    if (!serverMember) return null;
+    const memberRole = roles.find((r) => r.type === serverMember.role);
+    return memberRole || null;
+  };
+
+  const getMemberCurrentRole = (memberId: string): string => {
+    if (!currentServer) return 'member';
+    const serverMember = currentServer.members.find((m) => m.userId === memberId);
+    return serverMember?.role || 'member';
   };
 
   const groupMembersByRole = () => {
@@ -89,7 +114,7 @@ export default function MemberList({ onOpenDM, onClose, showCloseButton }: Props
     const roleGroups: { role: Role | null; label: string; members: typeof members }[] = [];
     const assignedOnline = new Set<string>();
 
-    const sortedRoles = [...roles].filter((r) => !r.isDefault).sort((a, b) => b.position - a.position);
+    const sortedRoles = [...roles].filter((r) => r.type !== 'member').sort((a, b) => b.position - a.position);
 
     for (const role of sortedRoles) {
       const roleMembers = online.filter((m) => {
@@ -148,15 +173,55 @@ export default function MemberList({ onOpenDM, onClose, showCloseButton }: Props
     setMenuMemberId(null);
   };
 
+  const handleAssignRole = async (memberId: string, role: Role) => {
+    if (!currentServer) return;
+    setAssigningRole(role._id);
+    try {
+      await roleApi.assignRole(currentServer._id, memberId, role.type);
+      const { server } = await serverApi.getServer(currentServer._id);
+      useServerStore.getState().updateServer(server);
+      toast.success(`Role "${role.name}" assigned`);
+    } catch {
+      toast.error('Failed to assign role');
+    } finally {
+      setAssigningRole(null);
+      setShowRoleSubmenu(false);
+      setMenuMemberId(null);
+    }
+  };
+
+  const handleToggleCustomRole = async (memberId: string, role: Role) => {
+    if (!currentServer) return;
+    const serverMember = currentServer.members.find((m) => m.userId === memberId);
+    const hasRole = (serverMember?.customRoleIds ?? []).includes(role._id);
+    setAssigningRole(role._id);
+    try {
+      if (hasRole) {
+        await roleApi.removeCustomRoleFromMember(currentServer._id, memberId, role._id);
+        toast.success(`"${role.name}" removed`);
+      } else {
+        await roleApi.addCustomRoleToMember(currentServer._id, memberId, role._id);
+        toast.success(`"${role.name}" assigned`);
+      }
+      const { server } = await serverApi.getServer(currentServer._id);
+      useServerStore.getState().updateServer(server);
+    } catch (err: unknown) {
+      const msg = (err as { response?: { data?: { error?: string } } })?.response?.data?.error || 'Failed to update role';
+      toast.error(msg);
+    } finally {
+      setAssigningRole(null);
+    }
+  };
+
   const groups = groupMembersByRole();
 
   type FlatItem = { type: 'header'; label: string; count: number } | { type: 'member'; member: User };
   const flatItems: FlatItem[] = searchQuery.trim()
     ? searchResults.map((m) => ({ type: 'member' as const, member: m }))
     : groups.flatMap((g) => [
-        { type: 'header' as const, label: g.label, count: g.members.length },
-        ...g.members.map((m) => ({ type: 'member' as const, member: m })),
-      ]);
+      { type: 'header' as const, label: g.label, count: g.members.length },
+      ...g.members.map((m) => ({ type: 'member' as const, member: m })),
+    ]);
   const useVirtualList = flatItems.length > 50;
   const listContainerRef = useRef<HTMLDivElement>(null);
   const [listHeight, setListHeight] = useState(400);
@@ -227,51 +292,157 @@ export default function MemberList({ onOpenDM, onClose, showCloseButton }: Props
           )}
         </div>
 
-        {isOwner && !isSelf && !isServerOwner && (
+        {canManageMembers && !isSelf && !isServerOwner && (
           <button
             onClick={(e) => {
               e.stopPropagation();
-              setMenuMemberId(menuMemberId === member._id ? null : member._id);
+              const rect = (e.currentTarget as HTMLElement).getBoundingClientRect();
+              if (menuMemberId === member._id) {
+                setMenuMemberId(null);
+                setMenuPosition(null);
+                setShowRoleSubmenu(false);
+              } else {
+                setMenuMemberId(member._id);
+                setMenuPosition({ x: rect.right, y: rect.top });
+                setShowRoleSubmenu(false);
+              }
             }}
             className="opacity-0 group-hover/member:opacity-100 text-[#80848E] hover:text-white cursor-pointer transition-all p-0.5 rounded hover:bg-layer-4"
           >
             <MoreVertical className="w-4 h-4" />
           </button>
         )}
-
-        {menuMemberId === member._id && (
-          <div ref={menuRef} className="absolute right-1 top-full z-30 bg-layer-1 rounded-lg shadow-2xl py-1.5 w-40 animate-in fade-in slide-in-from-top-1 duration-100 border border-layer-5">
-            <div className="px-3 py-1.5 border-b border-layer-5 mb-1">
-              <p className="text-white text-xs font-semibold truncate">{member.displayName}</p>
-            </div>
-            <button
-              onClick={() => { setShowReasonModal({ action: 'mute', memberId: member._id, memberName: member.displayName }); }}
-              className="w-full text-left px-3 py-1.5 text-sm text-[#B5BAC1] hover:bg-accent-500 hover:text-white cursor-pointer transition-colors rounded-sm mx-0"
-            >
-              Mute
-            </button>
-            <button
-              onClick={() => handleUnmute(member._id)}
-              className="w-full text-left px-3 py-1.5 text-sm text-[#B5BAC1] hover:bg-accent-500 hover:text-white cursor-pointer transition-colors rounded-sm"
-            >
-              Unmute
-            </button>
-            <div className="h-px bg-layer-5 my-1 mx-2" />
-            <button
-              onClick={() => { setShowReasonModal({ action: 'kick', memberId: member._id, memberName: member.displayName }); }}
-              className="w-full text-left px-3 py-1.5 text-sm text-danger-400 hover:bg-danger-500 hover:text-white cursor-pointer transition-colors rounded-sm"
-            >
-              Kick
-            </button>
-            <button
-              onClick={() => { setShowReasonModal({ action: 'ban', memberId: member._id, memberName: member.displayName }); }}
-              className="w-full text-left px-3 py-1.5 text-sm text-danger-400 hover:bg-danger-500 hover:text-white cursor-pointer transition-colors rounded-sm"
-            >
-              Ban
-            </button>
-          </div>
-        )}
       </div>
+    );
+  };
+
+  // Render the member action menu via Portal so it's not clipped
+  const renderMemberMenu = () => {
+    if (!menuMemberId || !menuPosition) return null;
+    const member = members.find((m) => m._id === menuMemberId);
+    if (!member) return null;
+    const memberCurrentRole = getMemberCurrentRole(menuMemberId);
+
+    // Server roles (Admin, Moderator) assignable here; Member is default.
+    const assignableServerRoles = roles.filter((r) => {
+      if (!r.isSystemRole) return false;
+      if (r.type === 'member') return false;
+      if (!isOwner && r.type === 'admin') return false;
+      return true;
+    });
+    // Custom roles (created by admin/moderator) — show so they can be assigned
+    const customRoles = roles.filter((r) => !r.isSystemRole);
+    const serverMember = currentServer?.members.find((m) => String(m.userId) === String(menuMemberId));
+    const memberCustomRoleIds = serverMember?.customRoleIds ?? [];
+
+    return createPortal(
+      <div
+        ref={menuRef}
+        className="fixed z-[100] bg-layer-1 rounded-lg shadow-2xl py-1.5 w-48 animate-in fade-in slide-in-from-top-1 duration-100 border border-layer-5"
+        style={{
+          left: Math.min(menuPosition.x + 4, window.innerWidth - 200),
+          top: Math.min(menuPosition.y, window.innerHeight - 320),
+        }}
+      >
+        <div className="px-3 py-1.5 border-b border-layer-5 mb-1">
+          <p className="text-white text-xs font-semibold truncate">{member.displayName}</p>
+          <p className="text-[#5C5F66] text-2xs capitalize">Current role: {memberCurrentRole}</p>
+        </div>
+
+        {/* Manage Roles submenu — opens below so it stays on screen (member list is on the right) */}
+        <div className="relative">
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              setShowRoleSubmenu(!showRoleSubmenu);
+            }}
+            className="w-full text-left px-3 py-1.5 text-sm text-[#B5BAC1] hover:bg-accent-500 hover:text-white cursor-pointer transition-colors rounded-sm flex items-center gap-2"
+          >
+            <Shield className="w-3.5 h-3.5" />
+            Manage Roles
+          </button>
+          {showRoleSubmenu && (
+            <div className="absolute left-0 top-full mt-0.5 bg-layer-1 rounded-lg shadow-2xl py-1.5 w-52 border border-layer-5 z-[101] max-h-64 overflow-y-auto">
+              <p className="px-3 py-1 text-[#80848E] text-2xs font-bold uppercase">Assign server role</p>
+              {assignableServerRoles.length === 0 ? (
+                <p className="px-3 py-2 text-[#5C5F66] text-2xs">No server roles to assign</p>
+              ) : (
+                assignableServerRoles.map((role) => {
+                  const isCurrentRole = memberCurrentRole === role.type;
+                  return (
+                    <button
+                      key={role._id}
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        handleAssignRole(menuMemberId, role);
+                      }}
+                      disabled={assigningRole === role._id || isCurrentRole}
+                      className={`w-full text-left px-3 py-1.5 text-sm cursor-pointer transition-colors rounded-sm flex items-center gap-2 ${isCurrentRole ? 'text-accent-400 bg-accent-500/10' : 'text-[#B5BAC1] hover:bg-accent-500 hover:text-white'} disabled:opacity-50`}
+                    >
+                      <div className="w-2.5 h-2.5 rounded-full shrink-0" style={{ backgroundColor: role.color }} />
+                      {role.name}
+                      {isCurrentRole && <span className="text-2xs ml-auto">✓</span>}
+                    </button>
+                  );
+                })
+              )}
+              {customRoles.length > 0 && (
+                <>
+                  <p className="px-3 py-1.5 pt-2 text-[#80848E] text-2xs font-bold uppercase border-t border-layer-5 mt-1">Custom roles</p>
+                  {customRoles.map((role) => {
+                    const hasCustomRole = memberCustomRoleIds.includes(role._id);
+                    return (
+                      <button
+                        key={role._id}
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          handleToggleCustomRole(menuMemberId, role);
+                        }}
+                        disabled={assigningRole === role._id}
+                        className={`w-full text-left px-3 py-1.5 text-sm cursor-pointer transition-colors rounded-sm flex items-center gap-2 ${hasCustomRole ? 'text-accent-400 bg-accent-500/10' : 'text-[#B5BAC1] hover:bg-accent-500 hover:text-white'} disabled:opacity-50`}
+                      >
+                        <div className="w-2.5 h-2.5 rounded-full shrink-0" style={{ backgroundColor: role.color }} />
+                        {role.name}
+                        {hasCustomRole && <span className="text-2xs ml-auto">✓</span>}
+                      </button>
+                    );
+                  })}
+                </>
+              )}
+            </div>
+          )}
+        </div>
+
+        <button
+          onClick={() => { setShowReasonModal({ action: 'mute', memberId: member._id, memberName: member.displayName }); }}
+          className="w-full text-left px-3 py-1.5 text-sm text-[#B5BAC1] hover:bg-accent-500 hover:text-white cursor-pointer transition-colors rounded-sm mx-0"
+        >
+          Mute
+        </button>
+        <button
+          onClick={() => handleUnmute(member._id)}
+          className="w-full text-left px-3 py-1.5 text-sm text-[#B5BAC1] hover:bg-accent-500 hover:text-white cursor-pointer transition-colors rounded-sm"
+        >
+          Unmute
+        </button>
+        <div className="h-px bg-layer-5 my-1 mx-2" />
+        <button
+          onClick={() => { setShowReasonModal({ action: 'kick', memberId: member._id, memberName: member.displayName }); }}
+          className="w-full text-left px-3 py-1.5 text-sm text-danger-400 hover:bg-danger-500 hover:text-white cursor-pointer transition-colors rounded-sm"
+        >
+          Kick
+        </button>
+        <button
+          onClick={() => { setShowReasonModal({ action: 'ban', memberId: member._id, memberName: member.displayName }); }}
+          className="w-full text-left px-3 py-1.5 text-sm text-danger-400 hover:bg-danger-500 hover:text-white cursor-pointer transition-colors rounded-sm"
+        >
+          Ban
+        </button>
+      </div>,
+      document.body
     );
   };
 
@@ -386,6 +557,9 @@ export default function MemberList({ onOpenDM, onClose, showCloseButton }: Props
         </div>
       </div>
 
+      {/* Member action menu - rendered via Portal */}
+      {renderMemberMenu()}
+
       {/* User profile popup */}
       {profilePopup && (
         <UserProfilePopup
@@ -431,11 +605,10 @@ export default function MemberList({ onOpenDM, onClose, showCloseButton }: Props
                       <button
                         key={opt.value}
                         onClick={() => setMuteDuration(opt.value)}
-                        className={`px-3 py-2 rounded-lg text-sm font-medium cursor-pointer transition-colors ${
-                          muteDuration === opt.value
-                            ? 'bg-accent-500 text-white'
-                            : 'bg-layer-3 text-[#B5BAC1] hover:bg-layer-4'
-                        }`}
+                        className={`px-3 py-2 rounded-lg text-sm font-medium cursor-pointer transition-colors ${muteDuration === opt.value
+                          ? 'bg-accent-500 text-white'
+                          : 'bg-layer-3 text-[#B5BAC1] hover:bg-layer-4'
+                          }`}
                       >
                         {opt.label}
                       </button>
@@ -461,13 +634,12 @@ export default function MemberList({ onOpenDM, onClose, showCloseButton }: Props
               </button>
               <button
                 onClick={handleAction}
-                className={`text-sm font-medium px-6 py-2 rounded cursor-pointer transition-colors ${
-                  showReasonModal.action === 'ban'
-                    ? 'bg-danger-500 text-white hover:bg-danger-400'
-                    : showReasonModal.action === 'kick'
-                      ? 'bg-warning-500 text-white hover:brightness-110'
-                      : 'bg-accent-500 text-white hover:bg-accent-400'
-                }`}
+                className={`text-sm font-medium px-6 py-2 rounded cursor-pointer transition-colors ${showReasonModal.action === 'ban'
+                  ? 'bg-danger-500 text-white hover:bg-danger-400'
+                  : showReasonModal.action === 'kick'
+                    ? 'bg-warning-500 text-white hover:brightness-110'
+                    : 'bg-accent-500 text-white hover:bg-accent-400'
+                  }`}
               >
                 {showReasonModal.action === 'kick' ? 'Kick' : showReasonModal.action === 'ban' ? 'Ban' : 'Mute'}
               </button>

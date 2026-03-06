@@ -50,6 +50,12 @@ export async function getOrCreateConversation(req: Request, res: Response): Prom
       return;
     }
 
+    // Privacy check: does target allow DMs?
+    if (targetUser.allowDMs === false) {
+      res.status(403).json({ error: 'This user has disabled direct messages' });
+      return;
+    }
+
     let conversation = await Conversation.findOne({
       participants: { $all: [userId, targetId], $size: 2 },
     })

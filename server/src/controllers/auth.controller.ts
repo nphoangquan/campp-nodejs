@@ -1,10 +1,14 @@
 import { Request, Response } from 'express';
 import bcrypt from 'bcryptjs';
+import crypto from 'crypto';
 import { User } from '../models/User';
 import { signAccessToken, signRefreshToken, verifyRefreshToken } from '../utils/jwt';
-import { registerSchema, loginSchema } from '../validators/auth.validator';
+import { registerSchema, loginSchema, forgotPasswordSchema, verifyOtpSchema, resetPasswordSchema } from '../validators/auth.validator';
+import { sendOtpEmail } from '../utils/email';
 
 const REFRESH_TOKEN_COOKIE = 'refreshToken';
+const OTP_EXPIRY_MS = 10 * 60 * 1000;
+const otpStore = new Map<string, { code: string; expiresAt: number }>();
 
 const cookieOptions = {
   httpOnly: true,
@@ -139,5 +143,87 @@ export async function getMe(req: Request, res: Response): Promise<void> {
   } catch (error) {
     console.error('GetMe error:', error);
     res.status(500).json({ error: 'Internal server error' });
+  }
+}
+
+function generateOtp(): string {
+  return crypto.randomInt(100000, 999999).toString();
+}
+
+export async function forgotPassword(req: Request, res: Response): Promise<void> {
+  const result = forgotPasswordSchema.safeParse(req.body);
+  if (!result.success) {
+    res.status(400).json({ error: result.error.issues[0].message });
+    return;
+  }
+  const { email } = result.data;
+  try {
+    const user = await User.findOne({ email: email.toLowerCase() });
+    if (!user) {
+      res.status(404).json({ error: 'No account found with this email' });
+      return;
+    }
+    const code = generateOtp();
+    otpStore.set(email.toLowerCase(), { code, expiresAt: Date.now() + OTP_EXPIRY_MS });
+    await sendOtpEmail(email, code);
+    res.json({ message: 'Verification code sent to your email' });
+  } catch (error) {
+    console.error('ForgotPassword error:', error);
+    res.status(500).json({ error: 'Failed to send verification code' });
+  }
+}
+
+export async function verifyOtp(req: Request, res: Response): Promise<void> {
+  const result = verifyOtpSchema.safeParse(req.body);
+  if (!result.success) {
+    res.status(400).json({ error: result.error.issues[0].message });
+    return;
+  }
+  const { email, code } = result.data;
+  const key = email.toLowerCase();
+  const stored = otpStore.get(key);
+  if (!stored) {
+    res.status(400).json({ error: 'Invalid or expired code. Please request a new code.' });
+    return;
+  }
+  if (Date.now() > stored.expiresAt) {
+    otpStore.delete(key);
+    res.status(400).json({ error: 'Code expired. Please request a new code.' });
+    return;
+  }
+  if (stored.code !== code) {
+    res.status(400).json({ error: 'Invalid code' });
+    return;
+  }
+  res.json({ verified: true });
+}
+
+export async function resetPassword(req: Request, res: Response): Promise<void> {
+  const result = resetPasswordSchema.safeParse(req.body);
+  if (!result.success) {
+    res.status(400).json({ error: result.error.issues[0].message });
+    return;
+  }
+  const { email, code, newPassword } = result.data;
+  const key = email.toLowerCase();
+  const stored = otpStore.get(key);
+  if (!stored || stored.code !== code || Date.now() > stored.expiresAt) {
+    otpStore.delete(key);
+    res.status(400).json({ error: 'Invalid or expired code. Please start again.' });
+    return;
+  }
+  try {
+    const user = await User.findOne({ email: key });
+    if (!user) {
+      res.status(404).json({ error: 'User not found' });
+      return;
+    }
+    user.passwordHash = await bcrypt.hash(newPassword, 12);
+    await user.save();
+    otpStore.delete(key);
+    res.json({ message: 'Password updated successfully' });
+  } catch (error) {
+    console.error('ResetPassword error:', error);
+    res.status(500).json({ error: 'Failed to update password' });
   }
 }

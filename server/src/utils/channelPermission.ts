@@ -1,11 +1,10 @@
-import { Role } from '../models/Role';
-import { ALL_PERMISSIONS, computeMemberPermissions, Permissions } from './permissions';
+import { ALL_PERMISSIONS, computeMemberPermissions, Permissions, getRolePermissions } from './permissions';
 import type { IChannel } from '../models/Channel';
 import type { IServer } from '../models/Server';
 
 /**
  * Compute effective permissions for a user in a channel.
- * Owner always gets full access. Otherwise uses role permissions + channel overrides.
+ * Owner always gets full access. Otherwise uses role-based permissions + channel overrides.
  */
 export async function getMemberChannelPermissions(
   userId: string,
@@ -19,25 +18,23 @@ export async function getMemberChannelPermissions(
   const member = server.members.find((m) => m.userId.toString() === userId);
   if (!member) return 0;
 
-  // @everyone applies to all members; add member's roles
-  const defaultRole = await Role.findOne({ serverId: server._id, isDefault: true });
-  const memberRoleIds = [...new Set(member.roles.map((r) => r.toString()))];
-  if (defaultRole && !memberRoleIds.includes(defaultRole._id.toString())) {
-    memberRoleIds.push(defaultRole._id.toString());
+  // Use the member's fixed role to get base permissions
+  const basePerms = getRolePermissions(member.role);
+
+  // Apply channel overrides if any
+  if (channel.permissionOverrides && channel.permissionOverrides.length > 0) {
+    return computeMemberPermissions(
+      member.role,
+      channel.permissionOverrides.map((o) => ({
+        roleId: o.roleId.toString(),
+        allow: o.allow,
+        deny: o.deny,
+      })),
+      [member.role] // Use role type as identifier for overrides
+    );
   }
 
-  const roles = await Role.find({ _id: { $in: memberRoleIds } });
-  const memberRoles = roles.map((r) => ({ permissions: r.permissions, position: r.position }));
-
-  return computeMemberPermissions(
-    memberRoles,
-    channel.permissionOverrides?.map((o) => ({
-      roleId: o.roleId.toString(),
-      allow: o.allow,
-      deny: o.deny,
-    })),
-    memberRoleIds
-  );
+  return basePerms;
 }
 
 export function hasChannelPermission(perms: number, perm: number): boolean {

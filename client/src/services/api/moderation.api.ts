@@ -17,11 +17,16 @@ export const roleApi = {
   deleteRole: async (roleId: string): Promise<void> => {
     await apiClient.delete(`/servers/roles/${roleId}`);
   },
-  assignRole: async (serverId: string, memberId: string, roleId: string): Promise<void> => {
-    await apiClient.post(`/servers/${serverId}/members/${memberId}/roles/${roleId}`);
+  assignRole: async (serverId: string, memberId: string, roleType: string): Promise<void> => {
+    await apiClient.patch(`/servers/${serverId}/members/${memberId}/role`, { role: roleType });
   },
-  removeRole: async (serverId: string, memberId: string, roleId: string): Promise<void> => {
-    await apiClient.delete(`/servers/${serverId}/members/${memberId}/roles/${roleId}`);
+  addCustomRoleToMember: async (serverId: string, memberId: string, roleId: string): Promise<{ member: { userId: string; role: string; customRoleIds: string[] } }> => {
+    const res = await apiClient.post(`/servers/${serverId}/members/${memberId}/roles/${roleId}`);
+    return res.data;
+  },
+  removeCustomRoleFromMember: async (serverId: string, memberId: string, roleId: string): Promise<{ member: { userId: string; role: string; customRoleIds: string[] } }> => {
+    const res = await apiClient.delete(`/servers/${serverId}/members/${memberId}/roles/${roleId}`);
+    return res.data;
   },
 };
 

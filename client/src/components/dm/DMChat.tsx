@@ -1,5 +1,5 @@
 import { useState, useEffect, useRef, useCallback } from 'react';
-import { Send, Paperclip, X, FileText, Menu } from 'lucide-react';
+import { Send, Paperclip, X, FileText, Menu, Check, CheckCheck } from 'lucide-react';
 import InboxButton from '../ui/InboxButton';
 import { useDMStore } from '../../stores/useDMStore';
 import { useAuthStore } from '../../stores/useAuthStore';
@@ -50,6 +50,8 @@ export default function DMChat({ conversationId, onOpenDMSidebar, showMenuButton
     const socket = getSocket();
     if (socket) {
       socket.emit('joinDM', conversationId);
+      // Mark messages as read when entering the conversation
+      socket.emit('markDMRead', conversationId);
     }
     return () => {
       if (socket) socket.emit('leaveDM', conversationId);
@@ -64,12 +66,34 @@ export default function DMChat({ conversationId, onOpenDMSidebar, showMenuButton
       if (message.conversationId === conversationId) {
         addMessage(message);
         updateConversationLastMessage(conversationId, message);
+        // Auto-mark as read if the message is from the other user
+        if (message.authorId._id !== user?._id) {
+          socket.emit('markDMRead', conversationId);
+        }
+      }
+    };
+
+    const handleDMRead = (data: { conversationId: string; userId: string }) => {
+      if (data.conversationId === conversationId) {
+        // Update readBy in local messages 
+        useDMStore.setState((s) => ({
+          messages: s.messages.map((m) => {
+            if (m.authorId._id === user?._id && !(m.readBy || []).includes(data.userId)) {
+              return { ...m, readBy: [...(m.readBy || []), data.userId] };
+            }
+            return m;
+          }),
+        }));
       }
     };
 
     socket.on('dmReceived', handleDM);
-    return () => { socket.off('dmReceived', handleDM); };
-  }, [conversationId, addMessage, updateConversationLastMessage]);
+    socket.on('dmRead', handleDMRead);
+    return () => {
+      socket.off('dmReceived', handleDM);
+      socket.off('dmRead', handleDMRead);
+    };
+  }, [conversationId, addMessage, updateConversationLastMessage, user?._id]);
 
   useEffect(() => {
     messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
@@ -161,51 +185,96 @@ export default function DMChat({ conversationId, onOpenDMSidebar, showMenuButton
 
         {messages.map((msg, i) => {
           if (msg.deleted) return null;
+          const isMe = msg.authorId._id === user?._id;
           const showHeader = shouldShowHeader(msg, i);
+          const isRead = isMe && (msg.readBy || []).length > 0;
+          const isUnread = !isMe && !(msg.readBy || []).includes(user?._id || '');
+
+          // Show "NEW MESSAGES" divider before first unread message from the other user
+          const isFirstUnread = isUnread && !messages.slice(0, i).some(
+            (m) => !m.deleted && m.authorId._id !== user?._id && !(m.readBy || []).includes(user?._id || '')
+          );
+
           return (
-            <div key={msg._id} className={`group/msg relative hover:bg-layer-3/30 ${showHeader ? 'mt-4 pt-0.5' : 'mt-px'} px-2 rounded`}>
-              {showHeader ? (
-                <div className="flex items-start gap-3">
-                  <div className="w-10 h-10 rounded-full bg-accent-600 flex items-center justify-center shrink-0 mt-0.5 overflow-hidden">
-                    {msg.authorId.avatar ? (
-                      <img src={msg.authorId.avatar} alt="" className="w-full h-full object-cover" />
-                    ) : (
-                      <span className="text-white text-sm font-bold">{msg.authorId.displayName.charAt(0).toUpperCase()}</span>
-                    )}
-                  </div>
-                  <div className="flex-1 min-w-0">
-                    <div className="flex items-baseline gap-2">
-                      <span className="text-white font-medium text-sm hover:underline cursor-pointer">{msg.authorId.displayName}</span>
-                      <span className="text-[#80848E] text-xs">{formatDistanceToNowStrict(new Date(msg.createdAt), { addSuffix: true })}</span>
-                    </div>
-                    {msg.content && (
-                      <>
-                        <div className="text-sm leading-relaxed break-words">
-                          <MarkdownContent content={msg.content} className="text-[#DBDEE1]" />
-                        </div>
-                        {extractUrls(msg.content).slice(0, 3).map((url) => (
-                          <LinkPreview key={url} url={url} />
-                        ))}
-                      </>
-                    )}
-                    {msg.attachments?.length > 0 && <AttachmentList attachments={msg.attachments} onClickImage={setLightboxUrl} />}
-                  </div>
-                </div>
-              ) : (
-                <div className="pl-[52px]">
-                  {msg.content && (
-                    <>
-                      <div className="text-sm leading-relaxed break-words">
-                        <MarkdownContent content={msg.content} className="text-[#DBDEE1]" />
-                      </div>
-                      {extractUrls(msg.content).slice(0, 3).map((url) => (
-                        <LinkPreview key={url} url={url} />
-                      ))}
-                    </>
-                  )}
-                  {msg.attachments?.length > 0 && <AttachmentList attachments={msg.attachments} onClickImage={setLightboxUrl} />}
+            <div key={msg._id}>
+              {isFirstUnread && (
+                <div className="flex items-center gap-2 my-3">
+                  <div className="flex-1 h-px bg-danger-500" />
+                  <span className="text-danger-500 text-xs font-bold uppercase shrink-0">New Messages</span>
+                  <div className="flex-1 h-px bg-danger-500" />
                 </div>
               )}
+              <div
+                className={`group/msg relative ${showHeader ? 'mt-4 pt-0.5' : 'mt-px'} flex ${isMe ? 'justify-end' : 'justify-start'}`}
+              >
+                <div className={`max-w-[75%] ${isMe ? 'items-end' : 'items-start'}`}>
+                  {showHeader ? (
+                    <div className={`flex items-start gap-3 ${isMe ? 'flex-row-reverse' : ''}`}>
+                      <div className="w-10 h-10 rounded-full bg-accent-600 flex items-center justify-center shrink-0 mt-0.5 overflow-hidden">
+                        {msg.authorId.avatar ? (
+                          <img src={msg.authorId.avatar} alt="" className="w-full h-full object-cover" />
+                        ) : (
+                          <span className="text-white text-sm font-bold">{msg.authorId.displayName.charAt(0).toUpperCase()}</span>
+                        )}
+                      </div>
+                      <div className={`flex-1 min-w-0 ${isMe ? 'text-right' : 'text-left'}`}>
+                        <div className={`flex items-baseline gap-2 ${isMe ? 'justify-end' : ''}`}>
+                          <span className="text-white font-medium text-sm hover:underline cursor-pointer">{msg.authorId.displayName}</span>
+                          <span className="text-[#80848E] text-xs">{formatDistanceToNowStrict(new Date(msg.createdAt), { addSuffix: true })}</span>
+                        </div>
+                        {msg.content && (
+                          <>
+                            <div className={`inline-block rounded-2xl px-3.5 py-2 mt-1 ${isMe ? 'bg-accent-500 text-white' : 'bg-layer-3 text-[#DBDEE1]'} ${isUnread ? 'font-bold ring-1 ring-accent-400/40' : ''}`}>
+                              <div className="text-sm leading-relaxed break-words">
+                                <MarkdownContent content={msg.content} className={isMe ? 'text-white' : 'text-[#DBDEE1]'} />
+                              </div>
+                            </div>
+                            {extractUrls(msg.content).slice(0, 3).map((url) => (
+                              <LinkPreview key={url} url={url} />
+                            ))}
+                          </>
+                        )}
+                        {msg.attachments?.length > 0 && <AttachmentList attachments={msg.attachments} onClickImage={setLightboxUrl} />}
+                        {/* Read receipt indicator for sent messages */}
+                        {isMe && (
+                          <div className={`flex items-center gap-1 mt-0.5 ${isMe ? 'justify-end' : ''}`}>
+                            {isRead ? (
+                              <CheckCheck className="w-3.5 h-3.5 text-accent-400" />
+                            ) : (
+                              <Check className="w-3.5 h-3.5 text-[#5C5F66]" />
+                            )}
+                          </div>
+                        )}
+                      </div>
+                    </div>
+                  ) : (
+                    <div className={`${isMe ? 'text-right' : 'pl-[52px] text-left'}`}>
+                      {msg.content && (
+                        <>
+                          <div className={`inline-block rounded-2xl px-3.5 py-2 ${isMe ? 'bg-accent-500 text-white' : 'bg-layer-3 text-[#DBDEE1]'} ${isUnread ? 'font-bold ring-1 ring-accent-400/40' : ''}`}>
+                            <div className="text-sm leading-relaxed break-words">
+                              <MarkdownContent content={msg.content} className={isMe ? 'text-white' : 'text-[#DBDEE1]'} />
+                            </div>
+                          </div>
+                          {extractUrls(msg.content).slice(0, 3).map((url) => (
+                            <LinkPreview key={url} url={url} />
+                          ))}
+                        </>
+                      )}
+                      {msg.attachments?.length > 0 && <AttachmentList attachments={msg.attachments} onClickImage={setLightboxUrl} />}
+                      {isMe && (
+                        <div className="flex items-center gap-1 mt-0.5 justify-end">
+                          {isRead ? (
+                            <CheckCheck className="w-3.5 h-3.5 text-accent-400" />
+                          ) : (
+                            <Check className="w-3.5 h-3.5 text-[#5C5F66]" />
+                          )}
+                        </div>
+                      )}
+                    </div>
+                  )}
+                </div>
+              </div>
             </div>
           );
         })}
@@ -213,25 +282,27 @@ export default function DMChat({ conversationId, onOpenDMSidebar, showMenuButton
       </div>
 
       {/* Pending attachments */}
-      {pendingAttachments.length > 0 && (
-        <div className="px-4 pt-2 flex flex-wrap gap-3 bg-layer-2">
-          {pendingAttachments.map((att, i) => (
-            <div key={i} className="relative bg-layer-3 rounded-lg p-2 border border-layer-5">
-              {att.type === 'image' ? (
-                <img src={att.url} alt={att.name} onClick={() => setLightboxUrl(att.url)} className="max-w-[200px] max-h-[150px] object-cover rounded cursor-pointer hover:brightness-110 transition-all" />
-              ) : (
-                <div className="w-[150px] h-[60px] flex items-center gap-2 px-2">
-                  <FileText className="w-6 h-6 text-accent-400 shrink-0" />
-                  <span className="text-[#B5BAC1] text-xs truncate">{att.name}</span>
-                </div>
-              )}
-              <button onClick={() => removePendingAttachment(i)} className="absolute -top-2 -right-2 w-5 h-5 bg-danger-500 rounded-full flex items-center justify-center cursor-pointer hover:bg-danger-400">
-                <X className="w-3 h-3 text-white" />
-              </button>
-            </div>
-          ))}
-        </div>
-      )}
+      {
+        pendingAttachments.length > 0 && (
+          <div className="px-4 pt-2 flex flex-wrap gap-3 bg-layer-2">
+            {pendingAttachments.map((att, i) => (
+              <div key={i} className="relative bg-layer-3 rounded-lg p-2 border border-layer-5">
+                {att.type === 'image' ? (
+                  <img src={att.url} alt={att.name} onClick={() => setLightboxUrl(att.url)} className="max-w-[200px] max-h-[150px] object-cover rounded cursor-pointer hover:brightness-110 transition-all" />
+                ) : (
+                  <div className="w-[150px] h-[60px] flex items-center gap-2 px-2">
+                    <FileText className="w-6 h-6 text-accent-400 shrink-0" />
+                    <span className="text-[#B5BAC1] text-xs truncate">{att.name}</span>
+                  </div>
+                )}
+                <button onClick={() => removePendingAttachment(i)} className="absolute -top-2 -right-2 w-5 h-5 bg-danger-500 rounded-full flex items-center justify-center cursor-pointer hover:bg-danger-400">
+                  <X className="w-3 h-3 text-white" />
+                </button>
+              </div>
+            ))}
+          </div>
+        )
+      }
 
       {/* Input */}
       <div className="px-4 pb-4 pt-2">
@@ -259,14 +330,16 @@ export default function DMChat({ conversationId, onOpenDMSidebar, showMenuButton
       </div>
 
       {/* Lightbox */}
-      {lightboxUrl && (
-        <div className="fixed inset-0 bg-black/80 flex items-center justify-center z-50 cursor-pointer" onClick={() => setLightboxUrl(null)}>
-          <button className="absolute top-4 right-4 text-white/70 hover:text-white cursor-pointer" onClick={() => setLightboxUrl(null)}>
-            <X className="w-8 h-8" />
-          </button>
-          <img src={lightboxUrl} alt="Preview" className="max-w-[90vw] max-h-[90vh] object-contain rounded-lg shadow-2xl" onClick={(e) => e.stopPropagation()} />
-        </div>
-      )}
+      {
+        lightboxUrl && (
+          <div className="fixed inset-0 bg-black/80 flex items-center justify-center z-50 cursor-pointer" onClick={() => setLightboxUrl(null)}>
+            <button className="absolute top-4 right-4 text-white/70 hover:text-white cursor-pointer" onClick={() => setLightboxUrl(null)}>
+              <X className="w-8 h-8" />
+            </button>
+            <img src={lightboxUrl} alt="Preview" className="max-w-[90vw] max-h-[90vh] object-contain rounded-lg shadow-2xl" onClick={(e) => e.stopPropagation()} />
+          </div>
+        )
+      }
     </div>
   );
 }

@@ -28,9 +28,10 @@ interface Props {
   onLogout: () => void;
   onClose?: () => void;
   onChannelSelect?: () => void;
+  onReopenVoicePanel?: () => void;
 }
 
-export default function ChannelSidebar({ onLogout, onClose, onChannelSelect }: Props) {
+export default function ChannelSidebar({ onLogout, onClose, onChannelSelect, onReopenVoicePanel }: Props) {
   const user = useAuthStore((s) => s.user);
   const { currentServer, categories, uncategorizedChannels, currentChannel, setCurrentChannel, setChannelData, members, unreadCounts } = useServerStore();
   const { voiceStates, connected: voiceConnected, channelId: voiceChannelId } = useVoiceStore();
@@ -115,17 +116,20 @@ export default function ChannelSidebar({ onLogout, onClose, onChannelSelect }: P
     });
   };
 
-  const handleSelectChannel = (channel: Channel) => {
+const handleSelectChannel = (channel: Channel) => {
     if (channel.type === 'text') {
       setCurrentChannel(channel);
       onChannelSelect?.();
     } else if (channel.type === 'voice') {
-      handleJoinVoice(channel);
+    handleJoinVoice(channel);
     }
   };
 
   const handleJoinVoice = async (channel: Channel) => {
-    if (voiceChannelId === channel._id) return;
+    if (voiceChannelId === channel._id) {
+      onReopenVoicePanel?.();
+      return;
+    }
     try {
       await joinVoiceChannel(channel._id, channel.name, channel.serverId);
     } catch {
