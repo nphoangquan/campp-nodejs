@@ -75,9 +75,14 @@ export default function VerifyOtpPage() {
 
   const handleResend = async () => {
     if (resendCooldown > 0) return;
+    if (!email?.trim()) {
+      toast.error('Missing email. Please start from forgot password.');
+      navigate('/forgot-password');
+      return;
+    }
     try {
       await authApi.forgotPassword(email);
-      toast.success('Đã gửi lại mã xác minh.');
+      toast.success('Verification code resent');
       setResendCooldown(60);
       const interval = setInterval(() => {
         setResendCooldown((c) => {
@@ -148,7 +153,7 @@ export default function VerifyOtpPage() {
 
           <div className="mt-6 flex justify-center">
             <Link to="/login" className="btn-danger py-2 px-4 text-sm">
-              Hủy
+              Cancel
             </Link>
           </div>
         </div>

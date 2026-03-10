@@ -188,7 +188,7 @@ try {
   return res.status(201).json({ data: message });
 } catch (error) {
   logger.error('Failed to create message:', { error, channelId, authorId });
-  return res.status(500).json({ error: 'Khong the gui tin nhan' });
+  return res.status(500).json({ error: 'Failed to send message' });
 }
 ```
 
@@ -201,7 +201,7 @@ socket.on('sendMessage', async (data, callback) => {
     callback({ success: true, data: message });
   } catch (error) {
     logger.error('Socket sendMessage error:', { error, data });
-    callback({ success: false, error: 'Khong the gui tin nhan' });
+    callback({ success: false, error: 'Failed to send message' });
   }
 });
 ```
@@ -338,6 +338,12 @@ docs(api): add WebSocket event documentation
 - Active channel highlight
 - Unread indicators
 
+**Voice Settings (Discord-style):**
+- Input volume: personal setting, always accessible from user panel (bottom-left)
+- Output volume: master volume for hearing others, in voice call view
+- Per-user volume: right-click on participant (sidebar or call grid) to adjust
+- All volume settings persisted in localStorage
+
 ### Responsive:
 - Desktop: Full layout (server list + channel sidebar + chat + member list)
 - Tablet: Collapsible sidebar
@@ -411,3 +417,4 @@ Truoc khi commit code, dam bao:
 - [ ] UI handles long content gracefully
 - [ ] Chat scroll behavior works correctly
 - [ ] Real-time features handle disconnect/reconnect
+- [ ] Voice: input volume in user panel; per-user volume on right-click

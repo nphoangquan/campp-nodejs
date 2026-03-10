@@ -13,7 +13,7 @@ Tong hop trang thai cac tinh nang da xong va viec tiep theo can lam.
 - @mentions, emoji picker, link preview
 - Notifications, Inbox panel
 - Add Friend (search by username), friend real-time
-- Auth: refresh truoc getMe
+- Auth: registration email verification (OTP), forgot password OTP flow, refresh truoc getMe, delete account with OTP confirm
 - Responsive, accessibility
 - Channel message cache (instant khi quay lai channel)
 - Loading screens (app load, join invite)
@@ -23,6 +23,18 @@ Tong hop trang thai cac tinh nang da xong va viec tiep theo can lam.
 - Invisible status (hien offline nhung van dung app)
 - Loading skeleton, optimistic updates, keyboard shortcuts
 
+### Voice (nang cao)
+- Voice channels: mute, deafen, camera, screen share
+- Volume: input volume (user panel, personal setting), master output (popover), per-user (right-click, sidebar + call grid)
+- VoiceCallView: grid layout, in-call chat
+- Voice panel modes: center, dock, bubble
+- Kick from voice
+
+### Server / Moderation
+- Transfer ownership
+- Channel permission overrides (allow/deny per role)
+- Privacy: allowDMs, allowFriendRequests (backend + enforced + UI)
+
 ### Server Settings
 - Overview: name, icon, banner, description
 - Roles, Bans, Audit Log
@@ -31,7 +43,8 @@ Tong hop trang thai cac tinh nang da xong va viec tiep theo can lam.
 ### User Settings
 - My Account: username, display name, avatar, password
 - Profile: activity status
-- Notifications: desktop on/off, muted servers
+- Notifications: desktop on/off, notification sound, muted servers (sync voi server)
+- Privacy: allow DMs, friend requests (everyone / friends of friends / none), logout confirmation modal
 
 ### Scalability (danh sach lon)
 - MemberList: search + virtualization (react-window) khi > 50
@@ -47,7 +60,8 @@ Tong hop trang thai cac tinh nang da xong va viec tiep theo can lam.
 | Tinh nang | Mo ta |
 |-----------|-------|
 | Threads | Reply threads cho tung message |
-| Phase 2b Settings | Privacy (Allow DMs, Friend requests), Notifications sound |
+| ~~Privacy/Notifications UI~~ | Da xong: trang Privacy, Notification sound, desktop sync |
+| ~~Auth email hardening~~ | Da xong: anti-enumeration, OTP attempt limit, session invalidation sau reset |
 
 ### Uu tien trung binh
 | Tinh nang | Mo ta |

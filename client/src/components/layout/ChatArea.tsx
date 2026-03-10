@@ -86,7 +86,7 @@ export default function ChatArea({ onOpenDM, onOpenChannelSidebar, onOpenMemberL
       const oldestMessage = messages[0];
       if (oldestMessage) {
         const prevHeight = container.scrollHeight;
-        messageApi.getMessages(currentChannel._id, oldestMessage.createdAt)
+        messageApi.getMessages(currentChannel._id, oldestMessage._id)
           .then(({ messages: older }) => {
             if (older.length === 0) {
               setHasMore(currentChannel._id, false);

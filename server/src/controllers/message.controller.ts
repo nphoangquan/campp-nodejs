@@ -1,3 +1,4 @@
+import mongoose from 'mongoose';
 import { Request, Response } from 'express';
 import { Message } from '../models/Message';
 import { Channel } from '../models/Channel';
@@ -11,6 +12,10 @@ export async function getMessages(req: Request, res: Response): Promise<void> {
   const userId = req.user!.userId;
   const limit = Math.min(parseInt(req.query.limit as string) || 50, 100);
   const before = req.query.before as string | undefined;
+
+  const beforeId = before && mongoose.Types.ObjectId.isValid(before) && String(new mongoose.Types.ObjectId(before)) === before
+    ? new mongoose.Types.ObjectId(before)
+    : null;
 
   try {
     const channel = await Channel.findById(channelId);
@@ -27,17 +32,18 @@ export async function getMessages(req: Request, res: Response): Promise<void> {
     }
 
     const query: Record<string, unknown> = { channelId };
-    if (before) query.createdAt = { $lt: new Date(before) };
+    if (beforeId) query._id = { $lt: beforeId };
 
     const messages = await Message.find(query)
-      .sort({ createdAt: -1 })
+      .sort({ _id: -1 })
       .limit(limit)
       .populate('authorId', 'username displayName avatar banner status')
       .populate({
         path: 'replyTo',
         select: 'content authorId deleted',
         populate: { path: 'authorId', select: 'username displayName' },
-      });
+      })
+      .lean();
 
     res.json({ messages: messages.reverse() });
   } catch (error) {

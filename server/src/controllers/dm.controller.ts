@@ -1,3 +1,4 @@
+import mongoose from 'mongoose';
 import { Request, Response } from 'express';
 import { Conversation } from '../models/Conversation';
 import { DirectMessage } from '../models/DirectMessage';
@@ -89,6 +90,10 @@ export async function getDirectMessages(req: Request, res: Response): Promise<vo
   const { conversationId } = req.params;
   const before = req.query.before as string;
 
+  const beforeId = before && mongoose.Types.ObjectId.isValid(before) && String(new mongoose.Types.ObjectId(before)) === before
+    ? new mongoose.Types.ObjectId(before)
+    : null;
+
   try {
     const conversation = await Conversation.findById(conversationId);
     if (!conversation) {
@@ -103,10 +108,10 @@ export async function getDirectMessages(req: Request, res: Response): Promise<vo
     }
 
     const query: Record<string, unknown> = { conversationId };
-    if (before) query.createdAt = { $lt: new Date(before) };
+    if (beforeId) query._id = { $lt: beforeId };
 
     const messages = await DirectMessage.find(query)
-      .sort({ createdAt: -1 })
+      .sort({ _id: -1 })
       .limit(50)
       .populate('authorId', 'username displayName avatar banner status')
       .lean();

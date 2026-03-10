@@ -26,6 +26,8 @@ export interface IUser extends Document {
   // Notification settings
   notificationSound: boolean;
   desktopNotifications: boolean;
+  emailVerified: boolean;
+  tokenVersion: number;
   createdAt: Date;
   updatedAt: Date;
   comparePassword(password: string): Promise<boolean>;
@@ -55,6 +57,8 @@ const userSchema = new Schema<IUser>(
     // Notifications
     notificationSound: { type: Boolean, default: true },
     desktopNotifications: { type: Boolean, default: true },
+    emailVerified: { type: Boolean, default: false },
+    tokenVersion: { type: Number, default: 0 },
   },
   { timestamps: true }
 );

@@ -21,8 +21,9 @@ export async function getMemberChannelPermissions(
   // Use the member's fixed role to get base permissions
   const basePerms = getRolePermissions(member.role);
 
-  // Apply channel overrides if any
+  // Apply channel overrides if any (overrides target Role IDs; member has customRoleIds)
   if (channel.permissionOverrides && channel.permissionOverrides.length > 0) {
+    const memberRoleIds = (member.customRoleIds || []).map((id) => id.toString());
     return computeMemberPermissions(
       member.role,
       channel.permissionOverrides.map((o) => ({
@@ -30,7 +31,7 @@ export async function getMemberChannelPermissions(
         allow: o.allow,
         deny: o.deny,
       })),
-      [member.role] // Use role type as identifier for overrides
+      memberRoleIds
     );
   }
 

@@ -4,6 +4,7 @@ import { env } from '../config/env';
 export interface TokenPayload {
   userId: string;
   email: string;
+  tokenVersion?: number;
 }
 
 export function signAccessToken(payload: TokenPayload): string {
@@ -12,7 +13,7 @@ export function signAccessToken(payload: TokenPayload): string {
   } as jwt.SignOptions);
 }
 
-export function signRefreshToken(payload: TokenPayload): string {
+export function signRefreshToken(payload: TokenPayload & { tokenVersion: number }): string {
   return jwt.sign(payload, env.JWT_REFRESH_SECRET, {
     expiresIn: env.JWT_REFRESH_EXPIRES_IN as string,
   } as jwt.SignOptions);

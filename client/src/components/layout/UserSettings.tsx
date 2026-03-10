@@ -1,14 +1,15 @@
 import { useState, useEffect, useRef } from 'react';
-import { X, ChevronLeft, User as UserIcon, Smile, Lock, ImagePlus, Bell } from 'lucide-react';
+import { X, ChevronLeft, User as UserIcon, Smile, Lock, ImagePlus, Bell, Shield, Trash2 } from 'lucide-react';
 import { useAuthStore } from '../../stores/useAuthStore';
 import { useServerStore } from '../../stores/useServerStore';
-import { useNotifications } from '../../hooks/useNotifications';
+import { useNotifications, setDesktopNotificationsEnabled } from '../../hooks/useNotifications';
 import { userApi } from '../../services/api/user.api';
 import { messageApi } from '../../services/api/message.api';
+import { authApi } from '../../services/api/auth.api';
 import { toast } from 'sonner';
-import type { User } from '../../types';
+import type { User, FriendRequestLevel } from '../../types';
 
-type Page = 'my-account' | 'profile' | 'notifications';
+type Page = 'my-account' | 'profile' | 'notifications' | 'privacy';
 
 function NavSection({ title, children }: { title: string; children: React.ReactNode }) {
   return (
@@ -59,6 +60,7 @@ export default function UserSettings({ onClose }: Props) {
             <NavItem icon={<UserIcon className="w-4 h-4" />} label="My Account" active={page === 'my-account'} onClick={() => setPage('my-account')} />
             <NavItem icon={<Smile className="w-4 h-4" />} label="Profile" active={page === 'profile'} onClick={() => setPage('profile')} />
             <NavItem icon={<Bell className="w-4 h-4" />} label="Notifications" active={page === 'notifications'} onClick={() => setPage('notifications')} />
+            <NavItem icon={<Shield className="w-4 h-4" />} label="Privacy" active={page === 'privacy'} onClick={() => setPage('privacy')} />
           </NavSection>
         </div>
 
@@ -82,8 +84,10 @@ export default function UserSettings({ onClose }: Props) {
           <MyAccountPage user={user} onUpdate={setUser} />
         ) : page === 'profile' ? (
           <ProfilePage user={user} onUpdate={setUser} />
-        ) : (
+        ) : page === 'notifications' ? (
           <NotificationsPage user={user} onUpdate={setUser} />
+        ) : (
+          <PrivacyPage user={user} onUpdate={setUser} />
         )}
       </div>
     </div>
@@ -300,7 +304,121 @@ function MyAccountPage({ user, onUpdate }: { user: User; onUpdate: (u: User) => 
             </button>
           </div>
         </div>
+
+        <DeleteAccountSection />
       </div>
+    </div>
+  );
+}
+
+function DeleteAccountSection() {
+  const logout = useAuthStore((s) => s.logout);
+  const [step, setStep] = useState<'idle' | 'confirm' | 'otp'>('idle');
+  const [otpCode, setOtpCode] = useState('');
+  const [loading, setLoading] = useState(false);
+
+  const handleRequestDelete = async () => {
+    setLoading(true);
+    try {
+      await authApi.requestDeleteAccount();
+      toast.success('Verification code sent to your email');
+      setStep('otp');
+    } catch (err: unknown) {
+      const msg = (err as { response?: { data?: { error?: string } } })?.response?.data?.error || 'Failed to send code';
+      toast.error(msg);
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const handleConfirmDelete = async () => {
+    if (otpCode.length !== 6) { toast.error('Please enter 6-digit code'); return; }
+    setLoading(true);
+    try {
+      await authApi.confirmDeleteAccount(otpCode);
+      toast.success('Account deleted');
+      logout();
+    } catch (err: unknown) {
+      const msg = (err as { response?: { data?: { error?: string } } })?.response?.data?.error || 'Failed to delete account';
+      toast.error(msg);
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  return (
+    <div className="mt-10 pt-8 border-t border-danger-500/30">
+      <h3 className="text-danger-400 font-bold text-lg mb-1 flex items-center gap-2">
+        <Trash2 className="w-4 h-4" />
+        Delete Account
+      </h3>
+      <p className="text-[#B5BAC1] text-sm mb-4">
+        Permanently delete your account and all associated data. This action cannot be undone.
+      </p>
+
+      {step === 'idle' && (
+        <button
+          onClick={() => setStep('confirm')}
+          className="px-4 py-2 rounded text-sm font-medium bg-danger-500/10 text-danger-400 border border-danger-500/30 hover:bg-danger-500/20 cursor-pointer transition-colors"
+        >
+          Delete Account
+        </button>
+      )}
+
+      {step === 'confirm' && (
+        <div className="bg-danger-500/5 border border-danger-500/20 rounded-lg p-4 max-w-md">
+          <p className="text-[#B5BAC1] text-sm mb-3">
+            Are you sure? This will permanently delete your account, messages, and remove you from all servers.
+          </p>
+          <div className="flex gap-2">
+            <button
+              onClick={handleRequestDelete}
+              disabled={loading}
+              className="px-4 py-2 rounded text-sm font-medium bg-danger-500 text-white hover:bg-danger-400 cursor-pointer transition-colors"
+            >
+              {loading ? 'Sending code...' : 'Yes, send verification code'}
+            </button>
+            <button
+              onClick={() => setStep('idle')}
+              className="px-4 py-2 rounded text-sm font-medium text-[#B5BAC1] hover:text-white hover:bg-layer-4 cursor-pointer transition-colors"
+            >
+              Cancel
+            </button>
+          </div>
+        </div>
+      )}
+
+      {step === 'otp' && (
+        <div className="bg-danger-500/5 border border-danger-500/20 rounded-lg p-4 max-w-md">
+          <p className="text-[#B5BAC1] text-sm mb-3">
+            Enter the 6-digit verification code sent to your email to confirm deletion.
+          </p>
+          <input
+            type="text"
+            inputMode="numeric"
+            maxLength={6}
+            value={otpCode}
+            onChange={(e) => setOtpCode(e.target.value.replace(/\D/g, '').slice(0, 6))}
+            className="input w-full max-w-[200px] text-center text-lg font-semibold tracking-widest mb-3"
+            placeholder="000000"
+          />
+          <div className="flex gap-2">
+            <button
+              onClick={handleConfirmDelete}
+              disabled={loading || otpCode.length !== 6}
+              className="px-4 py-2 rounded text-sm font-medium bg-danger-500 text-white hover:bg-danger-400 disabled:opacity-50 cursor-pointer transition-colors"
+            >
+              {loading ? 'Deleting...' : 'Confirm Delete'}
+            </button>
+            <button
+              onClick={() => { setStep('idle'); setOtpCode(''); }}
+              className="px-4 py-2 rounded text-sm font-medium text-[#B5BAC1] hover:text-white hover:bg-layer-4 cursor-pointer transition-colors"
+            >
+              Cancel
+            </button>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
@@ -442,14 +560,116 @@ function ProfilePage({ user, onUpdate }: { user: User; onUpdate: (u: User) => vo
   );
 }
 
+function PrivacyPage({ user, onUpdate }: { user: User; onUpdate: (u: User) => void }) {
+  const allowDMs = user.allowDMs ?? true;
+  const allowFriendRequests = user.allowFriendRequests ?? 'everyone';
+  const [saving, setSaving] = useState(false);
+
+  const handleSave = async (updates: { allowDMs?: boolean; allowFriendRequests?: 'everyone' | 'friends_of_friends' | 'none' }) => {
+    setSaving(true);
+    try {
+      const { allowDMs: ad, allowFriendRequests: afr } = await userApi.updatePrivacySettings(updates);
+      onUpdate({ ...user, allowDMs: ad, allowFriendRequests: afr as FriendRequestLevel });
+      toast.success('Privacy settings updated');
+    } catch (err: unknown) {
+      const msg = (err as { response?: { data?: { error?: string } } })?.response?.data?.error || 'Failed to update';
+      toast.error(msg);
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <div className="flex-1 overflow-y-auto px-8 py-6">
+      <h2 className="text-white font-bold text-xl mb-1">Privacy</h2>
+      <p className="text-[#B5BAC1] text-sm mb-8">
+        Control who can message you and send you friend requests.
+      </p>
+
+      <div className="space-y-8 max-w-2xl">
+        <div>
+          <h3 className="text-white font-semibold text-base mb-2">Direct Messages</h3>
+          <p className="text-[#B5BAC1] text-sm mb-3">
+            Allow server members to send you direct messages.
+          </p>
+          <div className="flex items-center gap-3">
+            <button
+              onClick={() => handleSave({ allowDMs: true })}
+              disabled={saving}
+              className={`px-4 py-2 rounded text-sm font-medium transition-colors ${allowDMs ? 'bg-accent-500 text-white' : 'bg-layer-3 text-[#B5BAC1] hover:bg-layer-4'}`}
+            >
+              On
+            </button>
+            <button
+              onClick={() => handleSave({ allowDMs: false })}
+              disabled={saving}
+              className={`px-4 py-2 rounded text-sm font-medium transition-colors ${!allowDMs ? 'bg-accent-500 text-white' : 'bg-layer-3 text-[#B5BAC1] hover:bg-layer-4'}`}
+            >
+              Off
+            </button>
+          </div>
+        </div>
+
+        <div>
+          <h3 className="text-white font-semibold text-base mb-2">Friend Requests</h3>
+          <p className="text-[#B5BAC1] text-sm mb-4">
+            Who can send you friend requests.
+          </p>
+          <div className="space-y-2 max-w-sm">
+            {([
+              { value: 'everyone', label: 'Everyone', desc: 'Anyone can send you a friend request' },
+              { value: 'friends_of_friends', label: 'Friends of friends', desc: 'Only mutual connections' },
+              { value: 'none', label: 'No one', desc: 'Block all incoming friend requests' },
+            ] as const).map((opt) => (
+              <button
+                key={opt.value}
+                type="button"
+                onClick={() => handleSave({ allowFriendRequests: opt.value })}
+                disabled={saving}
+                className={`w-full flex items-center gap-3 px-4 py-3 rounded-lg border transition-colors text-left cursor-pointer ${
+                  allowFriendRequests === opt.value
+                    ? 'border-accent-500 bg-accent-500/10'
+                    : 'border-layer-5 bg-layer-2 hover:bg-layer-3 hover:border-layer-6'
+                }`}
+              >
+                <div className={`w-4 h-4 rounded-full border-2 shrink-0 flex items-center justify-center ${
+                  allowFriendRequests === opt.value ? 'border-accent-500' : 'border-[#80848E]'
+                }`}>
+                  {allowFriendRequests === opt.value && <div className="w-2 h-2 rounded-full bg-accent-500" />}
+                </div>
+                <div className="min-w-0">
+                  <p className={`text-sm font-medium ${allowFriendRequests === opt.value ? 'text-white' : 'text-[#B5BAC1]'}`}>
+                    {opt.label}
+                  </p>
+                  <p className="text-2xs text-[#80848E]">{opt.desc}</p>
+                </div>
+              </button>
+            ))}
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
+
 function NotificationsPage({ user, onUpdate }: { user: User; onUpdate: (u: User) => void }) {
-  const { requestPermission, disableNotifications, enabled } = useNotifications();
+  const { requestPermission, disableNotifications } = useNotifications();
   const servers = useServerStore((s) => s.servers);
+
+  useEffect(() => {
+    if (user.desktopNotifications === false) {
+      setDesktopNotificationsEnabled(false);
+    }
+  }, [user.desktopNotifications]);
   const mutedIds = user.mutedServers ?? [];
   const mutedServers = servers.filter((s) => mutedIds.includes(s._id));
+  const [savingNotif, setSavingNotif] = useState(false);
+  const [savingSound, setSavingSound] = useState(false);
 
+  const desktopEnabled = user.desktopNotifications ?? true;
+  const notificationSound = user.notificationSound ?? true;
   const isActive = typeof window !== 'undefined' && 'Notification' in window
-    ? Notification.permission === 'granted' && enabled
+    ? Notification.permission === 'granted' && desktopEnabled
     : false;
   const isDenied = typeof window !== 'undefined' && 'Notification' in window
     ? Notification.permission === 'denied'
@@ -467,13 +687,50 @@ function NotificationsPage({ user, onUpdate }: { user: User; onUpdate: (u: User)
 
   const handleEnableNotifications = async () => {
     const ok = await requestPermission();
-    if (ok) toast.success('Notifications enabled');
-    else toast.error('Could not enable notifications');
+    if (!ok) {
+      toast.error('Could not enable notifications');
+      return;
+    }
+    setSavingNotif(true);
+    try {
+      await userApi.updateNotificationSettings({ desktopNotifications: true });
+      setDesktopNotificationsEnabled(true);
+      onUpdate({ ...user, desktopNotifications: true });
+      toast.success('Notifications enabled');
+    } catch {
+      toast.error('Failed to update');
+    } finally {
+      setSavingNotif(false);
+    }
   };
 
-  const handleDisableNotifications = () => {
-    disableNotifications();
-    toast.success('Notifications disabled');
+  const handleDisableNotifications = async () => {
+    setSavingNotif(true);
+    try {
+      await userApi.updateNotificationSettings({ desktopNotifications: false });
+      setDesktopNotificationsEnabled(false);
+      disableNotifications();
+      onUpdate({ ...user, desktopNotifications: false });
+      toast.success('Notifications disabled');
+    } catch {
+      toast.error('Failed to update');
+    } finally {
+      setSavingNotif(false);
+    }
+  };
+
+  const handleSetNotificationSound = async (value: boolean) => {
+    if (notificationSound === value) return;
+    setSavingSound(true);
+    try {
+      await userApi.updateNotificationSettings({ notificationSound: value });
+      onUpdate({ ...user, notificationSound: value });
+      toast.success(value ? 'Notification sound enabled' : 'Notification sound disabled');
+    } catch {
+      toast.error('Failed to update');
+    } finally {
+      setSavingSound(false);
+    }
   };
 
   return (
@@ -484,6 +741,29 @@ function NotificationsPage({ user, onUpdate }: { user: User; onUpdate: (u: User)
       </p>
 
       <div className="space-y-8 max-w-2xl">
+        <div>
+          <h3 className="text-white font-semibold text-base mb-2">Notification Sound</h3>
+          <p className="text-[#B5BAC1] text-sm mb-3">
+            Play a sound when you receive a mention or @everyone while the app is in focus.
+          </p>
+          <div className="flex items-center gap-3">
+            <button
+              onClick={() => handleSetNotificationSound(true)}
+              disabled={savingSound}
+              className={`px-4 py-2 rounded text-sm font-medium transition-colors ${notificationSound ? 'bg-accent-500 text-white' : 'bg-layer-3 text-[#B5BAC1] hover:bg-layer-4'}`}
+            >
+              On
+            </button>
+            <button
+              onClick={() => handleSetNotificationSound(false)}
+              disabled={savingSound}
+              className={`px-4 py-2 rounded text-sm font-medium transition-colors ${!notificationSound ? 'bg-accent-500 text-white' : 'bg-layer-3 text-[#B5BAC1] hover:bg-layer-4'}`}
+            >
+              Off
+            </button>
+          </div>
+        </div>
+
         <div>
           <h3 className="text-white font-semibold text-base mb-2">Desktop Notifications</h3>
           <p className="text-[#B5BAC1] text-sm mb-3">
@@ -496,6 +776,7 @@ function NotificationsPage({ user, onUpdate }: { user: User; onUpdate: (u: User)
           ) : isActive ? (
             <button
               onClick={handleDisableNotifications}
+              disabled={savingNotif}
               className="btn-secondary py-2 px-6 text-sm"
             >
               Disable Notifications
@@ -503,6 +784,7 @@ function NotificationsPage({ user, onUpdate }: { user: User; onUpdate: (u: User)
           ) : (
             <button
               onClick={handleEnableNotifications}
+              disabled={savingNotif}
               className="btn-primary py-2 px-6 text-sm"
             >
               Enable Notifications
