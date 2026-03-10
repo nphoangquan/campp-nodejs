@@ -15,7 +15,7 @@ Phan tich va ly do lua chon cong nghe cho project Camp.
 | State Management  | Zustand                | Lightweight global state  |
 | Build Tool        | Vite                   | Fast dev server & build   |
 | Real-time (Client)| Socket.IO Client       | WebSocket connection      |
-| Voice (Client)    | simple-peer / WebRTC   | Peer-to-peer audio        |
+| Voice (Client)    | WebRTC native          | Peer-to-peer audio/video  |
 +-------------------+------------------------+---------------------------+
 | Backend           | Node.js + Express      | REST API server           |
 | Real-time (Server)| Socket.IO              | WebSocket server          |
@@ -369,7 +369,7 @@ const sendMessageSchema = z.object({
 
 ## Voice Channel Technology
 
-### WebRTC + simple-peer
+### WebRTC Native
 
 **Ly do chon WebRTC:**
 - Cong nghe chuan cho peer-to-peer audio/video
@@ -377,10 +377,10 @@ const sendMessageSchema = z.object({
 - Do tre thap (P2P connection)
 - Mien phi, khong can server trung gian cho media (P2P)
 
-**Ly do chon simple-peer:**
-- Wrapper don gian cho WebRTC API (native API rat phuc tap)
-- De su dung voi Socket.IO (signaling)
-- Phu hop cho do an sinh vien
+**Implementation:**
+- Native RTCPeerConnection (khong dung simple-peer)
+- Signaling qua Socket.IO
+- Web Audio API cho input volume (GainNode)
 
 **Architecture:**
 ```
@@ -501,7 +501,7 @@ User A -> Socket.IO Server -> User B (exchange SDP/ICE candidates)
 | Socket.IO     | Realtime communication  | Mature, de dung, rooms support  |
 | Zustand       | State management        | Don gian, nhe, hieu qua         |
 | Zod           | Validation              | TypeScript-first, shared schemas|
-| simple-peer   | WebRTC wrapper          | Don gian hoa voice channel      |
+| WebRTC native | Voice channel           | RTCPeerConnection, Web Audio API |
 | Mongoose      | MongoDB ODM             | Schema, validation, middleware  |
 | JWT + bcrypt  | Authentication          | Stateless auth, secure password |
 | Lucide React  | Icons                   | Clean, consistent, nhe          |

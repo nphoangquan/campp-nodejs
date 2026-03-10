@@ -147,8 +147,8 @@ export async function getServerChannels(req: Request, res: Response): Promise<vo
             return;
         }
 
-        const categories = await Category.find({ serverId }).sort('position').populate('channels');
-        const uncategorized = await Channel.find({ serverId, categoryId: null }).sort('position');
+        const categories = await Category.find({ serverId }).sort('position').populate('channels').lean();
+        const uncategorized = await Channel.find({ serverId, categoryId: null }).sort('position').lean();
 
         res.json({ categories, uncategorized });
     } catch (error) {
@@ -211,8 +211,14 @@ export async function reorderChannels(req: Request, res: Response): Promise<void
             return;
         }
 
-        for (let i = 0; i < order.length; i++) {
-            await Channel.findByIdAndUpdate(order[i], { position: i });
+        const bulkOps = order.map((channelId: string, i: number) => ({
+            updateOne: {
+                filter: { _id: channelId },
+                update: { $set: { position: i } },
+            },
+        }));
+        if (bulkOps.length > 0) {
+            await Channel.bulkWrite(bulkOps);
         }
 
         res.json({ message: 'Channels reordered' });

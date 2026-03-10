@@ -88,6 +88,8 @@ const messageSchema = new Schema<IMessage>(
 );
 
 messageSchema.index({ channelId: 1, createdAt: -1 });
+messageSchema.index({ channelId: 1, _id: -1 });
+messageSchema.index({ channelId: 1, deleted: 1, createdAt: -1 });
 messageSchema.index({ serverId: 1 });
 messageSchema.index({ channelId: 1, pinned: 1 });
 

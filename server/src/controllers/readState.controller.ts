@@ -1,3 +1,4 @@
+import mongoose from 'mongoose';
 import { Request, Response } from 'express';
 import { Message } from '../models/Message';
 import { Channel } from '../models/Channel';
@@ -49,20 +50,53 @@ export async function getUnreadCounts(req: Request, res: Response): Promise<void
         if (!isMember) { res.status(403).json({ error: 'You are not a member of this server' }); return; }
 
         const channelIds = server.channels.map((c) => c.toString());
-        const readStates = await ReadState.find({ userId, channelId: { $in: channelIds } });
-        const lastReadMap = new Map<string, Date>();
-        for (const rs of readStates) {
-            lastReadMap.set(rs.channelId.toString(), rs.lastReadAt);
-        }
+        const channelObjectIds = channelIds.map((id) => new mongoose.Types.ObjectId(id));
+        const userIdObj = new mongoose.Types.ObjectId(userId);
+
+        const results = await Message.aggregate([
+            { $match: { channelId: { $in: channelObjectIds }, deleted: false } },
+            {
+                $lookup: {
+                    from: 'readstates',
+                    let: { chId: '$channelId', uid: userIdObj },
+                    pipeline: [
+                        {
+                            $match: {
+                                $expr: {
+                                    $and: [
+                                        { $eq: ['$channelId', '$$chId'] },
+                                        { $eq: ['$userId', '$$uid'] },
+                                    ],
+                                },
+                            },
+                        },
+                        { $project: { lastReadAt: 1 } },
+                    ],
+                    as: 'readState',
+                },
+            },
+            {
+                $addFields: {
+                    lastReadAt: { $arrayElemAt: ['$readState.lastReadAt', 0] },
+                },
+            },
+            {
+                $match: {
+                    $expr: {
+                        $or: [
+                            { $eq: ['$lastReadAt', null] },
+                            { $gt: ['$createdAt', '$lastReadAt'] },
+                        ],
+                    },
+                },
+            },
+            { $group: { _id: '$channelId', count: { $sum: 1 } } },
+        ]);
 
         const unreadCounts: Record<string, number> = {};
-        for (const chId of channelIds) {
-            const lastRead = lastReadMap.get(chId);
-            const count = await Message.countDocuments({
-                channelId: chId, deleted: false,
-                ...(lastRead ? { createdAt: { $gt: lastRead } } : {}),
-            });
-            if (count > 0) unreadCounts[chId] = count;
+        for (const r of results) {
+            const chId = r._id.toString();
+            if (r.count > 0) unreadCounts[chId] = r.count;
         }
 
         res.json({ unreadCounts });

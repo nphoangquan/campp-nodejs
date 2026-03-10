@@ -14,6 +14,7 @@ const SPEAKING_CHECK_INTERVAL = 100;
 const REQUEST_OFFER_COOLDOWN_MS = 5000;
 
 let localStream: MediaStream | null = null;
+let rawMicStream: MediaStream | null = null;
 let cameraStream: MediaStream | null = null;
 let screenStream: MediaStream | null = null;
 const peerConnections = new Map<string, RTCPeerConnection>();
@@ -24,13 +25,16 @@ const lastRequestOfferTime = new Map<string, number>();
 let speakingInterval: ReturnType<typeof setInterval> | null = null;
 let audioContext: AudioContext | null = null;
 let analyser: AnalyserNode | null = null;
+let inputGainNode: GainNode | null = null;
+let inputAudioContext: AudioContext | null = null;
 
 export async function joinVoiceChannel(channelId: string, channelName: string, serverId: string): Promise<void> {
   const socket = getSocket();
   if (!socket) throw new Error('Socket not connected');
 
+  let rawStream: MediaStream;
   try {
-    localStream = await navigator.mediaDevices.getUserMedia({
+    rawStream = await navigator.mediaDevices.getUserMedia({
       audio: {
         echoCancellation: true,
         noiseSuppression: true,
@@ -42,8 +46,19 @@ export async function joinVoiceChannel(channelId: string, channelName: string, s
     throw new Error('Microphone access denied');
   }
 
+  const inputVol = useVoiceStore.getState().inputVolume;
+  inputAudioContext = new AudioContext();
+  const source = inputAudioContext.createMediaStreamSource(rawStream);
+  inputGainNode = inputAudioContext.createGain();
+  inputGainNode.gain.value = inputVol;
+  const destination = inputAudioContext.createMediaStreamDestination();
+  source.connect(inputGainNode);
+  inputGainNode.connect(destination);
+
+  rawMicStream = rawStream;
+  localStream = destination.stream;
   useVoiceStore.getState().setLocalStream(localStream);
-  startSpeakingDetection();
+  startSpeakingDetection(rawStream);
 
   socket.emit('joinVoice', channelId, (res: { success: boolean; users?: VoiceUser[]; error?: string }) => {
     if (!res.success) {
@@ -84,7 +99,7 @@ export async function joinVoiceChannel(channelId: string, channelName: string, s
   socket.on('voiceKicked', ({ channelId: kickedChannelId }: { channelId: string }) => {
     const store = useVoiceStore.getState();
     if (!store.connected || store.channelId !== kickedChannelId) return;
-    toast.error('Bạn đã bị kick khỏi phòng thoại');
+    toast.error('You have been kicked from the voice channel');
     leaveVoiceChannel();
   });
 }
@@ -279,6 +294,39 @@ export function kickVoiceUser(targetSocketId: string): void {
   getSocket()?.emit('voiceKickUser', { targetSocketId });
 }
 
+function applyVolumesToRemoteAudios(): void {
+  const store = useVoiceStore.getState();
+  const { masterVolume, userVolumes, channelId, voiceStates } = store;
+  const participants = channelId ? voiceStates[channelId] || [] : [];
+  const socketIdToUserId = new Map(participants.map((p) => [p.socketId, p.userId]));
+
+  for (const [socketId, audio] of remoteAudios) {
+    const userId = socketIdToUserId.get(socketId);
+    const userVol = userId != null ? (userVolumes[userId] ?? 1) : 1;
+    audio.volume = Math.max(0, Math.min(1, masterVolume * userVol));
+  }
+}
+
+export function setMasterVolume(volume: number): void {
+  const v = Math.max(0, Math.min(1, volume));
+  useVoiceStore.getState().setMasterVolume(v);
+  applyVolumesToRemoteAudios();
+}
+
+export function setUserVolume(userId: string, volume: number): void {
+  const v = Math.max(0, Math.min(1, volume));
+  useVoiceStore.getState().setUserVolume(userId, v);
+  applyVolumesToRemoteAudios();
+}
+
+export function setInputVolume(volume: number): void {
+  const v = Math.max(0, Math.min(1, volume));
+  useVoiceStore.getState().setInputVolume(v);
+  if (inputGainNode) {
+    inputGainNode.gain.value = v;
+  }
+}
+
 function createPeerConnection(targetSocketId: string, isInitiator: boolean): RTCPeerConnection {
   if (peerConnections.has(targetSocketId)) {
     peerConnections.get(targetSocketId)!.close();
@@ -341,6 +389,7 @@ function createPeerConnection(targetSocketId: string, isInitiator: boolean): RTC
       audio.autoplay = true;
       audio.muted = useVoiceStore.getState().deafened;
       remoteAudios.set(targetSocketId, audio);
+      applyVolumesToRemoteAudios();
     }
 
     // Camera video or audio: merge into one stream per peer (don't overwrite)
@@ -421,6 +470,7 @@ async function handleIceCandidate(data: { fromSocketId: string; candidate: RTCIc
 
 function handleVoiceStateUpdate(data: { channelId: string; users: VoiceUser[] }): void {
   useVoiceStore.getState().updateVoiceState(data.channelId, data.users);
+  applyVolumesToRemoteAudios();
 
   const store = useVoiceStore.getState();
   const socket = getSocket();
@@ -472,11 +522,11 @@ function handleVoiceStateUpdate(data: { channelId: string; users: VoiceUser[] })
   }
 }
 
-function startSpeakingDetection(): void {
-  if (!localStream) return;
+function startSpeakingDetection(micStream: MediaStream): void {
+  if (!micStream) return;
 
   audioContext = new AudioContext();
-  const source = audioContext.createMediaStreamSource(localStream);
+  const source = audioContext.createMediaStreamSource(micStream);
   analyser = audioContext.createAnalyser();
   analyser.fftSize = 512;
   source.connect(analyser);
@@ -502,6 +552,15 @@ function startSpeakingDetection(): void {
 }
 
 function cleanupLocal(): void {
+  inputGainNode = null;
+  if (inputAudioContext) {
+    inputAudioContext.close().catch(() => {});
+    inputAudioContext = null;
+  }
+  if (rawMicStream) {
+    rawMicStream.getTracks().forEach((t) => t.stop());
+    rawMicStream = null;
+  }
   if (localStream) {
     localStream.getTracks().forEach((t) => t.stop());
     localStream = null;

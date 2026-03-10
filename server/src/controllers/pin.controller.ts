@@ -55,7 +55,8 @@ export async function getPinnedMessages(req: Request, res: Response): Promise<vo
 
         const pinned = await Message.find({ channelId, pinned: true, deleted: false })
             .sort({ createdAt: -1 })
-            .populate('authorId', 'username displayName avatar banner status');
+            .populate('authorId', 'username displayName avatar banner status')
+            .lean();
 
         res.json({ messages: pinned });
     } catch (error) {

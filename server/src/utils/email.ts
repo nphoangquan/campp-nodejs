@@ -18,21 +18,40 @@ function getTransporter(): nodemailer.Transporter | null {
   return transporter;
 }
 
-export async function sendOtpEmail(to: string, code: string): Promise<void> {
+export async function sendOtpEmail(to: string, code: string, purpose: 'password-reset' | 'email-verify' | 'delete-account' = 'password-reset'): Promise<void> {
   const trans = getTransporter();
   if (!trans) {
     throw new Error('SMTP is not configured. Set SMTP_HOST, SMTP_USER, SMTP_PASS in .env');
   }
   const from = env.MAIL_FROM || env.SMTP_USER || 'noreply@camp.local';
+
+  const subjects: Record<string, string> = {
+    'password-reset': 'Password reset verification code',
+    'email-verify': 'Verify your email address',
+    'delete-account': 'Account deletion verification code',
+  };
+
+  const bodies: Record<string, { text: string; html: string }> = {
+    'password-reset': {
+      text: `Your verification code is: ${code}. It expires in 10 minutes.`,
+      html: `<p>You requested a password reset.</p><p>Your verification code: <strong>${code}</strong></p><p>This code expires in 10 minutes. If you did not request this, please ignore this email.</p>`,
+    },
+    'email-verify': {
+      text: `Your email verification code is: ${code}. It expires in 10 minutes.`,
+      html: `<p>Welcome to Camp! Please verify your email address.</p><p>Your verification code: <strong>${code}</strong></p><p>This code expires in 10 minutes.</p>`,
+    },
+    'delete-account': {
+      text: `Your account deletion verification code is: ${code}. It expires in 10 minutes.`,
+      html: `<p>You requested to delete your Camp account.</p><p>Your verification code: <strong>${code}</strong></p><p>This code expires in 10 minutes. If you did not request this, please ignore this email and secure your account.</p>`,
+    },
+  };
+
+  const body = bodies[purpose];
   await trans.sendMail({
     from: `"Camp" <${from}>`,
     to,
-    subject: 'Mã xác minh quên mật khẩu',
-    text: `Mã xác minh của bạn là: ${code}. Mã có hiệu lực 10 phút.`,
-    html: `
-      <p>Bạn đã yêu cầu đặt lại mật khẩu.</p>
-      <p>Mã xác minh của bạn: <strong>${code}</strong></p>
-      <p>Mã có hiệu lực 10 phút. Nếu bạn không yêu cầu, hãy bỏ qua email này.</p>
-    `,
+    subject: subjects[purpose],
+    text: body.text,
+    html: body.html,
   });
 }

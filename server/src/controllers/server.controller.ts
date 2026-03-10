@@ -76,7 +76,9 @@ export async function getServer(req: Request, res: Response): Promise<void> {
   try {
     const server = await Server.findById(serverId)
       .populate('categories')
-      .populate('channels');
+      .populate('channels')
+      .select('name description icon banner ownerId members categories channels roles inviteCode createdAt updatedAt')
+      .lean();
 
     if (!server) {
       res.status(404).json({ error: 'Server not found' });
@@ -280,7 +282,7 @@ export async function getUserServers(req: Request, res: Response): Promise<void>
   const userId = req.user!.userId;
 
   try {
-    const user = await User.findById(userId).populate('servers');
+    const user = await User.findById(userId).populate('servers').lean();
     if (!user) { res.status(404).json({ error: 'User not found' }); return; }
     res.json({ servers: user.servers });
   } catch (error) {

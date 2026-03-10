@@ -7,8 +7,18 @@ export const authApi = {
     email: string;
     password: string;
     displayName: string;
-  }): Promise<AuthResponse> => {
-    const res = await apiClient.post<AuthResponse>('/auth/register', data);
+  }): Promise<{ requiresVerification: boolean; email: string }> => {
+    const res = await apiClient.post<{ requiresVerification: boolean; email: string }>('/auth/register', data);
+    return res.data;
+  },
+
+  verifyRegistration: async (email: string, code: string): Promise<AuthResponse> => {
+    const res = await apiClient.post<AuthResponse>('/auth/register/verify', { email, code });
+    return res.data;
+  },
+
+  resendRegistrationOtp: async (email: string): Promise<{ message: string }> => {
+    const res = await apiClient.post<{ message: string }>('/auth/register/resend-otp', { email });
     return res.data;
   },
 
@@ -38,6 +48,16 @@ export const authApi = {
 
   resetPassword: async (email: string, code: string, newPassword: string): Promise<{ message: string }> => {
     const res = await apiClient.post<{ message: string }>('/auth/reset-password', { email, code, newPassword });
+    return res.data;
+  },
+
+  requestDeleteAccount: async (): Promise<{ message: string }> => {
+    const res = await apiClient.post<{ message: string }>('/auth/delete-account/request');
+    return res.data;
+  },
+
+  confirmDeleteAccount: async (code: string): Promise<{ message: string }> => {
+    const res = await apiClient.post<{ message: string }>('/auth/delete-account/confirm', { code });
     return res.data;
   },
 };

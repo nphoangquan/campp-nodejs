@@ -1,5 +1,7 @@
 export type UserStatus = 'online' | 'idle' | 'dnd' | 'offline' | 'invisible';
 
+export type FriendRequestLevel = 'everyone' | 'friends_of_friends' | 'none';
+
 export interface User {
   _id: string;
   username: string;
@@ -10,6 +12,10 @@ export interface User {
   status: UserStatus;
   activityStatus: string;
   mutedServers?: string[];
+  allowDMs?: boolean;
+  allowFriendRequests?: FriendRequestLevel;
+  notificationSound?: boolean;
+  desktopNotifications?: boolean;
   createdAt: string;
   updatedAt: string;
 }

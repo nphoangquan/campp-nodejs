@@ -1,5 +1,5 @@
 import { useEffect, useState, useRef } from 'react';
-import { Users, MessageSquare, X, UserCircle } from 'lucide-react';
+import { Users, MessageSquare, X, UserCircle, LogOut } from 'lucide-react';
 import { useDMStore } from '../../stores/useDMStore';
 import { useAuthStore } from '../../stores/useAuthStore';
 import { useUIStore } from '../../stores/useUIStore';
@@ -182,6 +182,17 @@ export default function DMSidebar({ view, currentConversationId, onSelectFriends
                 <span className="capitalize">{s === 'dnd' ? 'Do Not Disturb' : s}</span>
               </button>
             ))}
+            <div className="mx-2 my-1 border-t border-layer-5" />
+            <button
+              onClick={() => {
+                setShowStatusMenu(false);
+                _onLogout();
+              }}
+              className="w-full flex items-center gap-2 px-3 py-1.5 text-left text-sm text-danger-400 hover:bg-danger-500/10 hover:text-danger-400 cursor-pointer transition-colors"
+            >
+              <LogOut className="w-4 h-4" />
+              Log Out
+            </button>
           </div>
         )}
       </div>

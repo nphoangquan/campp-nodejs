@@ -32,4 +32,26 @@ export const userApi = {
     );
     return res.data;
   },
+
+  updatePrivacySettings: async (data: {
+    allowDMs?: boolean;
+    allowFriendRequests?: 'everyone' | 'friends_of_friends' | 'none';
+  }): Promise<{ allowDMs: boolean; allowFriendRequests: string }> => {
+    const res = await apiClient.patch<{ allowDMs: boolean; allowFriendRequests: string }>(
+      '/users/me/privacy',
+      data
+    );
+    return res.data;
+  },
+
+  updateNotificationSettings: async (data: {
+    notificationSound?: boolean;
+    desktopNotifications?: boolean;
+  }): Promise<{ notificationSound: boolean; desktopNotifications: boolean }> => {
+    const res = await apiClient.patch<{ notificationSound: boolean; desktopNotifications: boolean }>(
+      '/users/me/notifications',
+      data
+    );
+    return res.data;
+  },
 };

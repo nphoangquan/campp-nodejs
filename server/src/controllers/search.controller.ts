@@ -29,7 +29,8 @@ export async function searchMessages(req: Request, res: Response): Promise<void>
             .sort({ createdAt: -1 })
             .limit(limit)
             .populate('authorId', 'username displayName avatar banner status')
-            .populate('channelId', 'name');
+            .populate('channelId', 'name')
+            .lean();
 
         res.json({ messages, query: query.trim() });
     } catch (error) {

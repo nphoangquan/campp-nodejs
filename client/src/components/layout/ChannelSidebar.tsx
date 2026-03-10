@@ -1,7 +1,7 @@
 import { useState, useEffect, useRef } from 'react';
 import {
   Hash, Volume2, Plus, ChevronDown, ChevronRight, LogOut,
-  Settings, X, Trash2, Edit2, UserPlus, DoorOpen, UserCircle, Bell,
+  Settings, X, Trash2, Edit2, UserPlus, DoorOpen, UserCircle, Bell, Mic,
 } from 'lucide-react';
 import { useAuthStore } from '../../stores/useAuthStore';
 import { useServerStore } from '../../stores/useServerStore';
@@ -10,11 +10,12 @@ import { useVoiceStore } from '../../stores/useVoiceStore';
 import { serverApi } from '../../services/api/server.api';
 import { userApi } from '../../services/api/user.api';
 import { getSocket } from '../../services/socket/socketService';
-import { joinVoiceChannel } from '../../services/voice/webrtcService';
+import { joinVoiceChannel, setInputVolume } from '../../services/voice/webrtcService';
 import { toast } from 'sonner';
 import ServerSettings from './ServerSettings';
 import UserSettings from './UserSettings';
 import VoicePanel from '../voice/VoicePanel';
+import UserVolumeContextMenu from '../voice/UserVolumeContextMenu';
 import type { Channel, Category } from '../../types';
 
 interface ContextMenu {
@@ -34,7 +35,7 @@ interface Props {
 export default function ChannelSidebar({ onLogout, onClose, onChannelSelect, onReopenVoicePanel }: Props) {
   const user = useAuthStore((s) => s.user);
   const { currentServer, categories, uncategorizedChannels, currentChannel, setCurrentChannel, setChannelData, members, unreadCounts } = useServerStore();
-  const { voiceStates, connected: voiceConnected, channelId: voiceChannelId } = useVoiceStore();
+  const { voiceStates, connected: voiceConnected, channelId: voiceChannelId, inputVolume } = useVoiceStore();
   const [collapsedCategories, setCollapsedCategories] = useState<Set<string>>(new Set());
   const [showSettings, setShowSettings] = useState(false);
   const showUserSettings = useUIStore((s) => s.showUserSettings);
@@ -57,6 +58,9 @@ export default function ChannelSidebar({ onLogout, onClose, onChannelSelect, onR
   // Delete confirmation
   const [deleteConfirm, setDeleteConfirm] = useState<{ type: 'channel' | 'category'; id: string; name: string } | null>(null);
 
+  // User volume context menu (for voice participants in sidebar)
+  const [userVolumeMenu, setUserVolumeMenu] = useState<{ userId: string; displayName: string; x: number; y: number } | null>(null);
+
   // Edit channel/category
   const [editTarget, setEditTarget] = useState<{ type: 'channel' | 'category'; id: string; name: string; topic?: string } | null>(null);
   const [editName, setEditName] = useState('');
@@ -69,6 +73,8 @@ export default function ChannelSidebar({ onLogout, onClose, onChannelSelect, onR
   const [deleteServerName, setDeleteServerName] = useState('');
   const [showStatusMenu, setShowStatusMenu] = useState(false);
   const statusMenuRef = useRef<HTMLDivElement>(null);
+  const [showVoiceSettings, setShowVoiceSettings] = useState(false);
+  const voiceSettingsRef = useRef<HTMLDivElement>(null);
 
   const isOwner = currentServer?.ownerId === user?._id;
 
@@ -91,6 +97,9 @@ export default function ChannelSidebar({ onLogout, onClose, onChannelSelect, onR
       }
       if (statusMenuRef.current && !statusMenuRef.current.contains(e.target as Node)) {
         setShowStatusMenu(false);
+      }
+      if (voiceSettingsRef.current && !voiceSettingsRef.current.contains(e.target as Node)) {
+        setShowVoiceSettings(false);
       }
     };
     document.addEventListener('mousedown', handler);
@@ -342,27 +351,42 @@ const handleSelectChannel = (channel: Channel) => {
 
         {isVoice && voiceParticipants.length > 0 && (
           <div className="ml-5 mt-0.5 mb-1 space-y-px">
-            {voiceParticipants.map((p) => (
-              <div key={p.userId} className="flex items-center gap-2 px-2 py-0.5 rounded hover:bg-layer-4/50 transition-colors">
-                <div className="relative">
-                  <div className={`w-5 h-5 rounded-full bg-accent-600 flex items-center justify-center overflow-hidden shrink-0 ${p.muted ? 'opacity-60' : ''}`}>
-                    {p.avatar ? (
-                      <img src={p.avatar} alt="" className="w-full h-full object-cover" />
-                    ) : (
-                      <span className="text-white text-2xs font-bold">{p.displayName.charAt(0).toUpperCase()}</span>
+            {voiceParticipants.map((p) => {
+              const isSelf = p.userId === user?._id;
+              return (
+                <div
+                  key={p.userId}
+                  className="flex items-center gap-2 px-2 py-0.5 rounded hover:bg-layer-4/50 transition-colors cursor-pointer"
+                  onContextMenu={
+                    !isSelf
+                      ? (e) => {
+                          e.preventDefault();
+                          e.stopPropagation();
+                          setUserVolumeMenu({ userId: p.userId, displayName: p.displayName, x: e.clientX, y: e.clientY });
+                        }
+                      : undefined
+                  }
+                >
+                  <div className="relative">
+                    <div className={`w-5 h-5 rounded-full bg-accent-600 flex items-center justify-center overflow-hidden shrink-0 ${p.muted ? 'opacity-60' : ''}`}>
+                      {p.avatar ? (
+                        <img src={p.avatar} alt="" className="w-full h-full object-cover" />
+                      ) : (
+                        <span className="text-white text-2xs font-bold">{p.displayName.charAt(0).toUpperCase()}</span>
+                      )}
+                    </div>
+                    {p.muted && (
+                      <div className="absolute -bottom-0.5 -right-0.5 w-2.5 h-2.5 bg-danger-500 border border-layer-1 rounded-full flex items-center justify-center">
+                        <div className="w-1 h-px bg-white rotate-45" />
+                      </div>
                     )}
                   </div>
-                  {p.muted && (
-                    <div className="absolute -bottom-0.5 -right-0.5 w-2.5 h-2.5 bg-danger-500 border border-layer-1 rounded-full flex items-center justify-center">
-                      <div className="w-1 h-px bg-white rotate-45" />
-                    </div>
-                  )}
+                  <span className={`text-xs truncate ${p.muted ? 'text-[#5C5F66]' : 'text-[#B5BAC1]'}`}>
+                    {p.displayName}
+                  </span>
                 </div>
-                <span className={`text-xs truncate ${p.muted ? 'text-[#5C5F66]' : 'text-[#B5BAC1]'}`}>
-                  {p.displayName}
-                </span>
-              </div>
-            ))}
+              );
+            })}
           </div>
         )}
       </div>
@@ -635,6 +659,32 @@ const handleSelectChannel = (channel: Channel) => {
             ))}
           </div>
         )}
+        <div className="relative shrink-0" ref={voiceSettingsRef}>
+          <button
+            type="button"
+            onClick={() => setShowVoiceSettings((v) => !v)}
+            className={`p-1.5 rounded transition-colors cursor-pointer ${showVoiceSettings ? 'bg-layer-4 text-white' : 'text-[#80848E] hover:text-white hover:bg-layer-4'}`}
+            title="Voice settings"
+          >
+            <Mic className="w-4 h-4" />
+          </button>
+          {showVoiceSettings && (
+            <div className="absolute bottom-full left-0 mb-1 w-56 p-3 rounded-lg bg-layer-1 border border-layer-5 shadow-xl z-50">
+              <p className="text-[#B5BAC1] text-xs font-bold uppercase tracking-wider mb-2">Input Volume</p>
+              <p className="text-[#80848E] text-2xs mb-2">How loud you sound to others</p>
+              <input
+                type="range"
+                min={0}
+                max={1}
+                step={0.01}
+                value={inputVolume}
+                onChange={(e) => setInputVolume(parseFloat(e.target.value))}
+                className="w-full h-2 rounded-full appearance-none bg-layer-4 cursor-pointer accent-accent-500"
+              />
+              <p className="text-[#80848E] text-2xs mt-1">{Math.round(inputVolume * 100)}%</p>
+            </div>
+          )}
+        </div>
         <button onClick={onLogout} className="text-[#80848E] hover:text-danger-400 transition-colors cursor-pointer shrink-0" title="Log out">
           <LogOut className="w-4 h-4" />
         </button>
@@ -990,6 +1040,16 @@ const handleSelectChannel = (channel: Channel) => {
             </div>
           </div>
         </div>
+      )}
+
+      {userVolumeMenu && (
+        <UserVolumeContextMenu
+          userId={userVolumeMenu.userId}
+          displayName={userVolumeMenu.displayName}
+          x={userVolumeMenu.x}
+          y={userVolumeMenu.y}
+          onClose={() => setUserVolumeMenu(null)}
+        />
       )}
 
       {showSettings && <ServerSettings onClose={() => setShowSettings(false)} />}

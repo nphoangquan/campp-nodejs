@@ -53,6 +53,7 @@ export default function AppLayout() {
   const [channelSidebarOpen, setChannelSidebarOpen] = useState(false);
   const [memberListOpen, setMemberListOpen] = useState(false);
   const [dmSidebarOpen, setDmSidebarOpen] = useState(false);
+  const [showLogoutConfirm, setShowLogoutConfirm] = useState(false);
   type VoicePanelMode = 'center' | 'dock' | 'bubble';
   const [voicePanelMode, setVoicePanelMode] = useState<VoicePanelMode>('bubble');
 
@@ -414,6 +415,10 @@ export default function AppLayout() {
     authLogout();
   };
 
+  const requestLogout = () => {
+    setShowLogoutConfirm(true);
+  };
+
   const handleSelectConv = (id: string) => {
     handleSelectConversation(id);
     if (!isTabletOrLarger) setDmSidebarOpen(false);
@@ -428,7 +433,7 @@ export default function AppLayout() {
           <>
             {/* Desktop: original 3-column layout */}
             <ChannelSidebar
-              onLogout={handleLogout}
+              onLogout={requestLogout}
               onReopenVoicePanel={() => setVoicePanelMode('center')}
             />
             <>
@@ -440,10 +445,10 @@ export default function AppLayout() {
                     type="button"
                     onClick={() => setVoicePanelMode('dock')}
                     className="fixed bottom-4 right-4 z-50 bg-layer-3 border border-white/10 text-white px-3 py-2 rounded-full shadow-xl hover:bg-layer-4 cursor-pointer flex items-center gap-2"
-                    title="Thu nhỏ"
+                    title="Minimize"
                   >
                     <span className="w-2 h-2 rounded-full bg-online" />
-                    <span className="text-sm font-medium">Thu nhỏ</span>
+                    <span className="text-sm font-medium">Minimize</span>
                   </button>
                 </div>
               ) : (
@@ -462,7 +467,7 @@ export default function AppLayout() {
                       type="button"
                       onClick={() => setVoicePanelMode('center')}
                       className="bg-layer-3 border border-white/10 text-white px-3 py-2 rounded-full shadow-xl hover:bg-layer-4 cursor-pointer flex items-center gap-2"
-                      title="Mở voice"
+                      title="Open voice"
                     >
                       <span className="w-2 h-2 rounded-full bg-online" />
                       <span className="text-sm font-medium truncate max-w-[220px]">{voiceChannelName || 'Voice Channel'}</span>
@@ -481,17 +486,17 @@ export default function AppLayout() {
                             type="button"
                             onClick={() => setVoicePanelMode('center')}
                             className="text-[#80848E] hover:text-white text-sm px-2 py-1 rounded hover:bg-layer-4 cursor-pointer"
-                            title="Mở lớn"
+                            title="Expand"
                           >
-                            Mở lớn
+                            Expand
                           </button>
                           <button
                             type="button"
                             onClick={() => setVoicePanelMode('bubble')}
                             className="text-[#80848E] hover:text-white text-sm px-2 py-1 rounded hover:bg-layer-4 cursor-pointer"
-                            title="Thu nhỏ"
+                            title="Minimize"
                           >
-                            Thu nhỏ
+                            Minimize
                           </button>
                         </div>
                       </div>
@@ -523,7 +528,7 @@ export default function AppLayout() {
                 aria-label="Channel list"
               >
                 <ChannelSidebar
-                  onLogout={handleLogout}
+                  onLogout={requestLogout}
                   onClose={() => setChannelSidebarOpen(false)}
                   onChannelSelect={() => setChannelSidebarOpen(false)}
                   onReopenVoicePanel={() => setVoicePanelMode('center')}
@@ -573,7 +578,7 @@ export default function AppLayout() {
             currentConversationId={currentConversationId}
             onSelectFriends={handleSelectFriends}
             onSelectConversation={handleSelectConversation}
-            onLogout={handleLogout}
+            onLogout={requestLogout}
           />
           {dmSubView === 'friends' ? (
             <FriendsPage onOpenDM={handleSelectConversation} />
@@ -616,7 +621,7 @@ export default function AppLayout() {
                 currentConversationId={currentConversationId}
                 onSelectFriends={handleSelectFriends}
                 onSelectConversation={handleSelectConv}
-                onLogout={handleLogout}
+                onLogout={requestLogout}
                 onClose={() => setDmSidebarOpen(false)}
               />
             </div>
@@ -644,6 +649,44 @@ export default function AppLayout() {
             </div>
           )}
         </>
+      )}
+
+      {showLogoutConfirm && (
+        <div
+          className="fixed inset-0 bg-black/70 flex items-center justify-center z-50"
+          onClick={() => setShowLogoutConfirm(false)}
+        >
+          <div
+            className="bg-layer-1 rounded-xl w-full max-w-sm mx-4 overflow-hidden"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="p-6">
+              <h3 className="text-white font-bold text-lg mb-2">Log Out</h3>
+              <p className="text-[#B5BAC1] text-sm">
+                Are you sure you want to log out from Camp on this device?
+              </p>
+            </div>
+            <div className="bg-layer-0 px-6 py-4 flex gap-3 justify-end">
+              <button
+                type="button"
+                onClick={() => setShowLogoutConfirm(false)}
+                className="text-sm text-[#B5BAC1] hover:text-white hover:underline cursor-pointer px-4 py-2 transition-colors"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={async () => {
+                  setShowLogoutConfirm(false);
+                  await handleLogout();
+                }}
+                className="bg-danger-500 hover:bg-danger-400 text-white text-sm font-medium px-6 py-2 rounded cursor-pointer transition-colors"
+              >
+                Log Out
+              </button>
+            </div>
+          </div>
+        </div>
       )}
     </div>
   );

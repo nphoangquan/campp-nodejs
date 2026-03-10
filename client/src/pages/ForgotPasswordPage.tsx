@@ -8,21 +8,22 @@ export default function ForgotPasswordPage() {
   const [email, setEmail] = useState('');
   const [isLoading, setIsLoading] = useState(false);
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (isLoading) return;
     setIsLoading(true);
-    navigate('/forgot-password/verify', { state: { email } });
-    authApi
-      .forgotPassword(email)
-      .then(() => toast.success('The verification code has been sent to your email..'))
-      .catch((err: unknown) => {
-        const message =
-          (err as { response?: { data?: { error?: string } } })?.response?.data?.error ||
-          'Failed to send verification code. Please try again later.';
-        toast.error(message);
-      })
-      .finally(() => setIsLoading(false));
+    try {
+      await authApi.forgotPassword(email);
+      toast.success('If an account exists with this email, you will receive a verification code shortly.');
+      navigate('/forgot-password/verify', { state: { email } });
+    } catch (err: unknown) {
+      const message =
+        (err as { response?: { data?: { error?: string } } })?.response?.data?.error ||
+        'Failed to send verification code. Please try again later.';
+      toast.error(message);
+    } finally {
+      setIsLoading(false);
+    }
   };
 
   return (

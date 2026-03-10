@@ -73,7 +73,10 @@ export async function updatePassword(req: Request, res: Response): Promise<void>
     }
 
     const passwordHash = await bcrypt.hash(result.data.newPassword, 12);
-    await User.findByIdAndUpdate(userId, { passwordHash });
+    await User.findByIdAndUpdate(userId, {
+      passwordHash,
+      $inc: { tokenVersion: 1 },
+    });
 
     res.json({ message: 'Password updated successfully' });
   } catch (error) {

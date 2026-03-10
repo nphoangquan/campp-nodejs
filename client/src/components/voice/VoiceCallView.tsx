@@ -9,7 +9,9 @@ import { useServerStore } from '../../stores/useServerStore';
 import { useAuthStore } from '../../stores/useAuthStore';
 import {
   toggleMute, toggleDeafen, toggleCamera, toggleScreenShare, leaveVoiceChannel, kickVoiceUser,
+  setMasterVolume,
 } from '../../services/voice/webrtcService';
+import UserVolumeContextMenu from './UserVolumeContextMenu';
 
 interface VoiceCallViewProps {
   onOpenDM?: (id: string) => void;
@@ -21,12 +23,27 @@ export default function VoiceCallView(_props: VoiceCallViewProps) {
   const {
     channelId, channelName, muted, deafened, cameraEnabled, screenShareEnabled,
     voiceStates, speakingUsers, localStream, remoteStreams,
-    localScreenStream, remoteScreenStreams,
+    localScreenStream, remoteScreenStreams, masterVolume,
   } = useVoiceStore();
+
+  const [volumePopoverOpen, setVolumePopoverOpen] = useState(false);
+  const [userVolumeMenu, setUserVolumeMenu] = useState<{ userId: string; displayName: string; x: number; y: number } | null>(null);
+  const volumePopoverRef = useRef<HTMLDivElement>(null);
 
   const [chatOpen, setChatOpen] = useState(false);
   const [chatMessage, setChatMessage] = useState('');
   const [expandedScreenId, setExpandedScreenId] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!volumePopoverOpen) return;
+    const handler = (e: MouseEvent) => {
+      if (volumePopoverRef.current && !volumePopoverRef.current.contains(e.target as Node)) {
+        setVolumePopoverOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', handler);
+    return () => document.removeEventListener('mousedown', handler);
+  }, [volumePopoverOpen]);
 
   const participants = channelId ? (voiceStates[channelId] || []) : [];
 
@@ -42,7 +59,22 @@ export default function VoiceCallView(_props: VoiceCallViewProps) {
       <div className="flex-1 flex flex-col min-w-0">
         {/* Top bar */}
         <div className="h-12 px-4 flex items-center gap-3 bg-[#1a1a22]/80 border-b border-white/5 shrink-0">
-          <Volume2 className="w-5 h-5 text-[#80848E]" />
+          <div className="relative" ref={volumePopoverRef}>
+            <button
+              type="button"
+              onClick={() => setVolumePopoverOpen((o) => !o)}
+              className={`p-1.5 rounded transition-colors ${volumePopoverOpen ? 'bg-layer-4 text-white' : 'text-[#80848E] hover:text-white hover:bg-layer-4'}`}
+              title="Output volume"
+            >
+              <Volume2 className="w-5 h-5" />
+            </button>
+            {volumePopoverOpen && (
+              <VolumePopover
+                volume={masterVolume}
+                onChange={(v) => setMasterVolume(v)}
+              />
+            )}
+          </div>
           <span className="text-white font-semibold text-sm">{channelName || 'Voice Channel'}</span>
           <span className="px-2 py-0.5 rounded-full bg-danger-500 text-white text-2xs font-bold uppercase tracking-wider animate-pulse">
             Live
@@ -112,7 +144,7 @@ export default function VoiceCallView(_props: VoiceCallViewProps) {
                 type="button"
                 onClick={(e) => { e.stopPropagation(); setExpandedScreenId((prev) => (prev === id ? null : id)); }}
                 className="absolute top-2 right-2 p-1.5 rounded bg-black/60 hover:bg-black/80 text-white opacity-0 group-hover:opacity-100 transition-opacity z-10"
-                title={expandedScreenId === id ? 'Thu nhỏ' : 'Phóng to'}
+                title={expandedScreenId === id ? 'Minimize' : 'Expand'}
               >
                 {expandedScreenId === id ? <Minimize2 className="w-4 h-4" /> : <Maximize2 className="w-4 h-4" />}
               </button>
@@ -137,7 +169,7 @@ export default function VoiceCallView(_props: VoiceCallViewProps) {
                       type="button"
                       onClick={() => setExpandedScreenId(null)}
                       className="p-2 rounded bg-layer-4 hover:bg-layer-5 text-white"
-                      title="Thu nhỏ"
+                      title="Minimize"
                     >
                       <Minimize2 className="w-5 h-5" />
                     </button>
@@ -185,8 +217,14 @@ export default function VoiceCallView(_props: VoiceCallViewProps) {
                         fillCell
                         canKick={!!canKick && !isMe && !isOwner}
                         onKick={() => {
-                          if (window.confirm(`Kick ${member?.displayName || 'người dùng'} khỏi phòng thoại?`)) {
+                          if (window.confirm(`Kick ${member?.displayName || 'this user'} from the voice channel?`)) {
                             kickVoiceUser(p.socketId);
+                          }
+                        }}
+                        onContextMenu={(e) => {
+                          if (!isMe) {
+                            e.preventDefault();
+                            setUserVolumeMenu({ userId: p.userId, displayName: member?.displayName || 'Unknown', x: e.clientX, y: e.clientY });
                           }
                         }}
                       />
@@ -219,6 +257,7 @@ export default function VoiceCallView(_props: VoiceCallViewProps) {
                     cameraEnabled={cameraEnabled}
                     screenShareEnabled={screenShareEnabled}
                     canKick={canKick}
+                    onUserContextMenu={setUserVolumeMenu}
                   />
                 </div>
               </div>
@@ -240,6 +279,7 @@ export default function VoiceCallView(_props: VoiceCallViewProps) {
                 cameraEnabled={cameraEnabled}
                 screenShareEnabled={screenShareEnabled}
                 canKick={canKick}
+                onUserContextMenu={setUserVolumeMenu}
               />
             </div>
           );
@@ -282,6 +322,17 @@ export default function VoiceCallView(_props: VoiceCallViewProps) {
           </button>
         </div>
       </div>
+
+      {/* User volume context menu */}
+      {userVolumeMenu && (
+        <UserVolumeContextMenu
+          userId={userVolumeMenu.userId}
+          displayName={userVolumeMenu.displayName}
+          x={userVolumeMenu.x}
+          y={userVolumeMenu.y}
+          onClose={() => setUserVolumeMenu(null)}
+        />
+      )}
 
       {/* Chat sidebar */}
       {chatOpen && (
@@ -334,6 +385,28 @@ export default function VoiceCallView(_props: VoiceCallViewProps) {
   );
 }
 
+/* ===== Volume popover (master volume) ===== */
+function VolumePopover({ volume, onChange }: { volume: number; onChange: (v: number) => void }) {
+  return (
+    <div
+      className="absolute left-0 top-full mt-1.5 z-50 w-48 p-3 rounded-lg bg-[#1e1e28] border border-white/10 shadow-xl"
+      onClick={(e) => e.stopPropagation()}
+    >
+      <p className="text-[#B5BAC1] text-xs font-medium mb-2">Output volume</p>
+      <input
+        type="range"
+        min={0}
+        max={1}
+        step={0.01}
+        value={volume}
+        onChange={(e) => onChange(parseFloat(e.target.value))}
+        className="w-full h-2 rounded-full appearance-none bg-layer-4 cursor-pointer accent-accent-500"
+      />
+      <p className="text-[#80848E] text-2xs mt-1">{Math.round(volume * 100)}%</p>
+    </div>
+  );
+}
+
 /* ===== Screen share video element ===== */
 function ScreenShareVideo({ stream, label, isRemote = false }: { stream: MediaStream; label: string; isRemote?: boolean }) {
   const videoRef = useRef<HTMLVideoElement>(null);
@@ -382,7 +455,7 @@ function ScreenShareVideo({ stream, label, isRemote = false }: { stream: MediaSt
         title={label}
       />
       {isRemote && track?.muted && (
-        <span className="absolute inset-0 flex items-center justify-center text-[#80848E] text-sm">Đang chờ video...</span>
+        <span className="absolute inset-0 flex items-center justify-center text-[#80848E] text-sm">Waiting for video...</span>
       )}
     </div>
   );
@@ -392,6 +465,7 @@ function ScreenShareVideo({ stream, label, isRemote = false }: { stream: MediaSt
 function ParticipantGrid({
   participants, localStream, remoteStreams, remoteScreenStreams, speakingUsers,
   currentUserId, ownerId, getMember, cameraEnabled, screenShareEnabled, canKick,
+  onUserContextMenu,
 }: {
   participants: { socketId: string; userId: string; muted: boolean; deafened: boolean; camera?: boolean }[];
   localStream: MediaStream | null;
@@ -404,6 +478,7 @@ function ParticipantGrid({
   cameraEnabled: boolean;
   screenShareEnabled?: boolean;
   canKick?: boolean;
+  onUserContextMenu?: (data: { userId: string; displayName: string; x: number; y: number }) => void;
 }) {
   const count = participants.length;
   const gridClass = count <= 1
@@ -445,10 +520,18 @@ function ParticipantGrid({
             fillCell={count >= 2}
             canKick={!!canKick && !isMe && !isOwner}
             onKick={() => {
-              if (window.confirm(`Kick ${member?.displayName || 'người dùng'} khỏi phòng thoại?`)) {
+              if (window.confirm(`Kick ${member?.displayName || 'this user'} from the voice channel?`)) {
                 kickVoiceUser(p.socketId);
               }
             }}
+            onContextMenu={
+              onUserContextMenu && !isMe
+                ? (e) => {
+                    e.preventDefault();
+                    onUserContextMenu({ userId: p.userId, displayName: member?.displayName || 'Unknown', x: e.clientX, y: e.clientY });
+                  }
+                : undefined
+            }
           />
         );
       })}
@@ -458,7 +541,7 @@ function ParticipantGrid({
 
 /* ===== Single Participant Tile ===== */
 function ParticipantTile({
-  displayName, avatar, muted, deafened, isSpeaking, isOwner, hasCamera, hasScreen, stream, isMe, fillCell, canKick, onKick,
+  displayName, avatar, muted, deafened, isSpeaking, isOwner, hasCamera, hasScreen, stream, isMe, fillCell, canKick, onKick, onContextMenu,
 }: {
   displayName: string;
   avatar: string;
@@ -474,6 +557,7 @@ function ParticipantTile({
   fillCell?: boolean;
   canKick?: boolean;
   onKick?: () => void;
+  onContextMenu?: (e: React.MouseEvent) => void;
 }) {
   const videoRef = useRef<HTMLVideoElement>(null);
 
@@ -492,6 +576,7 @@ function ParticipantTile({
         ? 'border-online shadow-lg shadow-online/20'
         : 'border-transparent'
         }`}
+      onContextMenu={onContextMenu}
     >
       {/* Video (camera only in tile) or Avatar */}
       {showVideoInTile ? (
@@ -552,7 +637,7 @@ function ParticipantTile({
           type="button"
           onClick={onKick}
           className="absolute top-2 left-2 w-7 h-7 rounded-full bg-danger-500/30 hover:bg-danger-500/40 text-danger-200 flex items-center justify-center transition-colors"
-          title="Kick khỏi voice"
+          title="Kick from voice"
         >
           <X className="w-4 h-4" />
         </button>

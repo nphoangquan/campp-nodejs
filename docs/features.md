@@ -151,6 +151,7 @@ GET    /api/channels/:id/messages          - Lay tin nhan (paginated)
 - Deafen/undeafen (tat am thanh nhan)
 - Hien thi trang thai mute/deafen cua moi nguoi
 - Tu dong disconnect khi dong tab/mat ket noi
+- Volume: input volume (user panel), output volume (master), per-user volume (right-click participant)
 
 **User Stories:**
 - Nguoi dung click vao voice channel de tham gia
@@ -160,7 +161,7 @@ GET    /api/channels/:id/messages          - Lay tin nhan (paginated)
 - Nguoi dung thay ai dang mute/deafen
 
 **Technical Notes:**
-- Su dung WebRTC (via simple-peer hoac mediasoup)
+- Su dung WebRTC native (RTCPeerConnection)
 - Signaling qua Socket.IO
 - Peer-to-peer cho nhom nho (< 8 nguoi)
 - SFU (Selective Forwarding Unit) neu can scale
@@ -565,12 +566,25 @@ GET /api/servers/:serverId/messages/search
 - Validation: email format, password strength (min 8 ky tu)
 - Username unique check
 - Avatar mac dinh (generated hoac default image)
+- Xac thuc email sau khi dang ky bang OTP 6 chu so (email verification)
+- Chi tao tai khoan that sau khi verify email thanh cong
 
 **Dang Nhap:**
 - Dang nhap bang email + password
 - JWT token (access token + refresh token)
+
+**Quen Mat Khau:**
+- Forgot password qua OTP (email)
+- Anti-enumeration (luon tra 200 voi message chung)
+- OTP attempt limit (5 lan sai -> khoa 15 phut)
+- Session invalidation (tokenVersion) sau reset
 - Remember me (refresh token luu trong httpOnly cookie)
 - Auto-login khi con token hop le
+
+**Xoa Tai Khoan:**
+- Yeu cau OTP 6 chu so gui qua email truoc khi xoa
+- OTP co han 10 phut, co gioi han so lan nhap sai
+- Xoa tai khoan, session, va thong tin lien quan sau khi xac thuc thanh cong
 
 **Bao Mat:**
 - Password hash (bcrypt)
@@ -587,16 +601,24 @@ GET /api/servers/:serverId/messages/search
 
 **API:**
 ```
-POST /api/auth/register       - Dang ky
-POST /api/auth/login          - Dang nhap
-POST /api/auth/logout         - Dang xuat
-POST /api/auth/refresh-token  - Lam moi token
-GET  /api/auth/me             - Lay thong tin user hien tai
+POST /api/auth/register             - Dang ky (gui OTP verify email)
+POST /api/auth/register/verify      - Xac thuc OTP va tao tai khoan
+POST /api/auth/register/resend-otp  - Gui lai OTP dang ky
+POST /api/auth/login                - Dang nhap
+POST /api/auth/logout               - Dang xuat
+POST /api/auth/refresh-token        - Lam moi token
+GET  /api/auth/me                   - Lay thong tin user hien tai
+POST /api/auth/forgot-password      - Gui OTP quen mat khau
+POST /api/auth/verify-otp           - Xac thuc OTP quen mat khau
+POST /api/auth/reset-password       - Dat lai mat khau (sau verify OTP)
+POST /api/auth/delete-account/request  - Yeu cau OTP xoa tai khoan
+POST /api/auth/delete-account/confirm  - Xac thuc OTP va xoa tai khoan
 ```
 
 **UI Pages:**
 - LoginPage
 - RegisterPage
+- Email verification step sau dang ky (OTP)
 - Protected route wrapper
 
 ---

@@ -4,6 +4,7 @@ import { Toaster } from 'sonner';
 import { useAuthStore } from './stores/useAuthStore';
 
 import { authApi } from './services/api/auth.api';
+import { setDesktopNotificationsEnabled } from './hooks/useNotifications';
 import AppLoader from './components/ui/AppLoader';
 import LoginPage from './pages/LoginPage';
 import RegisterPage from './pages/RegisterPage';
@@ -42,6 +43,9 @@ export default function App() {
         throw new Error('No token');
       })
       .then(({ user }) => {
+        if (user.desktopNotifications === false) {
+          setDesktopNotificationsEnabled(false);
+        }
         setAuth(user, useAuthStore.getState().accessToken!);
       })
       .catch(() => {
